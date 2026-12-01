@@ -461,6 +461,16 @@ table.tabla { width: 100%; border-collapse: collapse; font-size: .9rem; }
 .punto span { display: block; font-size: .875rem; }
 .punto em { font-style: normal; font-weight: 700; color: var(--teal); font-size: .85rem; white-space: nowrap; }
 .punto-elegido { margin-top: 12px; padding: 12px 14px; border-radius: var(--radius-sm); background: var(--green-100); color: #14633a; font-size: .92rem; }
+/* Mi cuenta: kiosco de retiro junto a los datos */
+.cuenta-lateral { display: grid; gap: 24px; align-content: start; }
+.cuenta-lateral > .card { margin: 0; }
+.cuenta-lateral .mapa { height: 300px; }
+.aviso-lejos p { margin: 8px 0 0; }
+.dir-aviso { margin: -4px 0 12px; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--amber-100); color: #7a5212; font-size: .85rem; }
+.dir-aviso .btn-texto { padding: 0; }
+.form-row-dir { grid-template-columns: minmax(0, 1fr) 140px; }
+@media (max-width: 600px) { .form-row-dir { grid-template-columns: 1fr; } }
+.aviso-lejos .btn-texto { margin-top: 10px; padding: 0; }
 .pin { background: none; border: 0; }
 .pin span { display: block; width: 26px; height: 26px; margin: 2px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); background: var(--teal); border: 3px solid var(--white); box-shadow: 0 2px 6px rgba(0, 0, 0, .35); }
 .pin.activo span { background: var(--yellow-600); width: 30px; height: 30px; margin: 0; }

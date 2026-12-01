@@ -1,6 +1,7 @@
 <?php
 require __DIR__ . '/inc/bootstrap.php';
 require_once __DIR__ . '/inc/vistas.php';
+require_once __DIR__ . '/inc/geocodificar.php';
 
 $cli = requiere_login();
 if (es_admin($cli)) redirect('admin/');
@@ -18,6 +19,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['accion'] ?? '') === 'perfi
         q("UPDATE clientes SET nombre=?, apellido=?, telefono=?, direccion=?, localidad=?, provincia=?, cp=? WHERE id=?", [
             $f['nombre'], $f['apellido'], $f['telefono'] ?: null, $f['direccion'] ?: null, $f['localidad'] ?: null, $f['provincia'] ?: null, $f['cp'] ?: null, $cli['id'],
         ]);
+        // Dónde quedó la dirección en el mapa (la ubica mapa.js al salir del campo). Si la dirección cambió
+        // y no llegaron coordenadas, las viejas ya no sirven: el checkout la vuelve a buscar.
+        $dlat = (float)($_POST['dir_lat'] ?? 0);
+        $dlng = (float)($_POST['dir_lng'] ?? 0);
+        if ($dlat >= -56 && $dlat <= -21 && $dlng >= -74 && $dlng <= -53) {   // dentro de Argentina
+            q("UPDATE clientes SET dir_lat=?, dir_lng=? WHERE id=?", [$dlat, $dlng, $cli['id']]);
+        } elseif ($f['direccion'] === '' || [$f['direccion'], $f['localidad'], $f['provincia']] !== [(string)$cli['direccion'], (string)$cli['localidad'], (string)$cli['provincia']]) {
+            q("UPDATE clientes SET dir_lat=NULL, dir_lng=NULL WHERE id=?", [$cli['id']]);
+        }
+        // Kiosco predeterminado: el que se propone en el checkout
+        $pid = (int)($_POST['punto_id'] ?? 0);
+        if ($pid && q("SELECT 1 FROM puntos_retiro WHERE id=? AND activo=1", [$pid])->fetchColumn()) {
+            q("UPDATE clientes SET punto_id=? WHERE id=?", [$pid, $cli['id']]);
+        }
         $nueva = $_POST['password_nueva'] ?? '';
         if ($nueva !== '') {
             if (!password_verify($_POST['password_actual'] ?? '', $cli['password_hash'])) {
@@ -39,6 +54,26 @@ $cnt_faltantes = (int)q("SELECT COUNT(*) FROM solicitudes WHERE cliente_id=? AND
 $cnt_pedidos = (int)q("SELECT COUNT(*) FROM pedidos WHERE cliente_id=? AND estado NOT IN ('entregado','cancelado')", [$cli['id']])->fetchColumn();
 
 $titulo = 'Mi cuenta';
+if ($tab === 'datos') {
+    $puntos = puntos_retiro_activos();
+    [$page_css, $page_scripts] = mapa_recursos();
+    $page_scripts[] = 'assets/js/direccion.js';
+    // Dirección: provincia en lista; en Córdoba, la localidad también (con sus códigos postales).
+    // Los datos salen de tools/generar-localidades.php.
+    $provincias = ['Buenos Aires', 'Catamarca', 'Chaco', 'Chubut', 'Ciudad Autónoma de Buenos Aires', 'Córdoba', 'Corrientes', 'Entre Ríos',
+                   'Formosa', 'Jujuy', 'La Pampa', 'La Rioja', 'Mendoza', 'Misiones', 'Neuquén', 'Río Negro', 'Salta', 'San Juan', 'San Luis',
+                   'Santa Cruz', 'Santa Fe', 'Santiago del Estero', 'Tierra del Fuego', 'Tucumán'];
+    $cba = json_decode((string)file_get_contents(__DIR__ . '/data/localidades-cordoba.json'), true) ?: ['localidades' => [], 'por_cp' => []];
+    $cp_prov = json_decode((string)file_get_contents(__DIR__ . '/data/cp-provincias.json'), true) ?: [];
+    $igual = fn($a, $b) => geo_normalizar(trim((string)$a)) === geo_normalizar(trim((string)$b));
+    // Lo que tiene guardado, llevado a la lista ("cordoba" → "Córdoba"); sin provincia arranca en Córdoba
+    $prov_sel = trim((string)$cli['provincia']) === '' ? 'Córdoba' : (string)$cli['provincia'];
+    foreach ($provincias as $pv) if ($igual($pv, $prov_sel)) $prov_sel = $pv;
+    $loc_sel = (string)$cli['localidad'];
+    $loc_lista = $loc_sel === '';   // en Córdoba se elige de la lista salvo que tenga guardada una que no está
+    foreach ($cba['localidades'] as $l) if ($igual($l, $loc_sel)) { $loc_sel = $l; $loc_lista = true; }
+    $en_cba = $prov_sel === 'Córdoba';
+}
 require __DIR__ . '/inc/header.php';
 ?>
 
@@ -143,9 +178,12 @@ require __DIR__ . '/inc/header.php';
 
     <?php else: ?>
         <div class="layout-2">
-            <form method="post" class="card form">
+            <form method="post" class="card form" id="form-perfil">
                 <?= csrf_field() ?>
                 <input type="hidden" name="accion" value="perfil">
+                <input type="hidden" name="dir_lat" id="mk-lat" value="">
+                <input type="hidden" name="dir_lng" id="mk-lng" value="">
+                <input type="hidden" name="punto_id" id="mk-punto" value="<?= (int)$cli['punto_id'] ?: '' ?>">
                 <h3>Mis datos</h3>
                 <div class="form-row">
                     <label class="campo">Nombre<input type="text" name="nombre" value="<?= e($cli['nombre']) ?>" required></label>
@@ -153,12 +191,30 @@ require __DIR__ . '/inc/header.php';
                 </div>
                 <label class="campo">Email <small>(no se puede cambiar)</small><input type="email" value="<?= e($cli['email']) ?>" disabled></label>
                 <label class="campo">Teléfono<input type="tel" name="telefono" value="<?= e($cli['telefono']) ?>"></label>
-                <label class="campo">Dirección <small>(la usamos para mostrarte los puntos de retiro más cercanos)</small><input type="text" name="direccion" value="<?= e($cli['direccion']) ?>"></label>
+                <h3 style="margin-top:12px">Tu dirección <small class="muted" style="font-weight:400">(con ella te mostramos los kioscos más cercanos)</small></h3>
                 <div class="form-row">
-                    <label class="campo">Localidad<input type="text" name="localidad" value="<?= e($cli['localidad']) ?>"></label>
-                    <label class="campo">Provincia<input type="text" name="provincia" value="<?= e($cli['provincia']) ?>"></label>
+                    <label class="campo">Provincia
+                        <select name="provincia" id="f-provincia">
+                            <?php if (!in_array($prov_sel, $provincias, true)): ?><option selected><?= e($prov_sel) ?></option><?php endif; ?>
+                            <?php foreach ($provincias as $pv): ?><option <?= $pv === $prov_sel ? 'selected' : '' ?>><?= e($pv) ?></option><?php endforeach; ?>
+                        </select>
+                    </label>
+                    <label class="campo">Localidad
+                        <!-- Córdoba: de la lista. Otra provincia (o una localidad que no está): texto libre. Solo una de las dos se envía. -->
+                        <select name="localidad" id="f-loc-lista" <?= $en_cba && $loc_lista ? '' : 'hidden disabled' ?>>
+                            <option value="">Elegí tu localidad</option>
+                            <?php foreach ($cba['localidades'] as $l): ?><option <?= $en_cba && $l === $loc_sel ? 'selected' : '' ?>><?= e($l) ?></option><?php endforeach; ?>
+                            <option value="" data-otra="1">Mi localidad no está en la lista…</option>
+                        </select>
+                        <input type="text" name="localidad" id="f-loc-libre" value="<?= e($en_cba && $loc_lista ? '' : $cli['localidad']) ?>" placeholder="Escribí tu localidad" <?= $en_cba && $loc_lista ? 'hidden disabled' : '' ?>>
+                    </label>
                 </div>
-                <label class="campo">Código postal<input type="text" name="cp" value="<?= e($cli['cp']) ?>"></label>
+                <p class="dir-aviso" id="f-dir-msg" <?= $en_cba ? 'hidden' : '' ?>><?= $en_cba ? '' : 'Por ahora solo entregamos en Córdoba. Escribí tu localidad igual: cuando lleguemos a tu zona, te avisamos.' ?></p>
+                <div class="form-row form-row-dir">
+                    <label class="campo">Calle y número<input type="text" name="direccion" value="<?= e($cli['direccion']) ?>" placeholder="Ej: Av. Colón 1200" autocomplete="address-line1"></label>
+                    <label class="campo">Código postal<input type="text" name="cp" id="f-cp" value="<?= e($cli['cp']) ?>" inputmode="numeric" maxlength="8" placeholder="Ej: 5000" autocomplete="postal-code"></label>
+                </div>
+                <script type="application/json" id="datos-direccion"><?= json_encode(['cordoba' => $cba, 'cp' => $cp_prov], JSON_UNESCAPED_UNICODE | JSON_HEX_TAG) ?></script>
                 <h3 style="margin-top:12px">Cambiar contraseña <small class="muted" style="font-weight:400">(opcional)</small></h3>
                 <div class="form-row">
                     <label class="campo">Actual<input type="password" name="password_actual" autocomplete="current-password"></label>
@@ -166,11 +222,31 @@ require __DIR__ . '/inc/header.php';
                 </div>
                 <button class="btn btn-primario" type="submit">Guardar</button>
             </form>
-            <aside class="card">
-                <h3>Sesión</h3>
-                <p class="muted small">Ingresaste como <?= e($cli['email']) ?>.</p>
-                <form method="post" action="<?= url('salir.php') ?>"><?= csrf_field() ?><button class="btn btn-linea btn-bloque" type="submit">Cerrar sesión</button></form>
-            </aside>
+            <div class="cuenta-lateral">
+                <aside class="card" id="mi-kiosco" data-puntos="<?= e(json_encode($puntos, JSON_UNESCAPED_UNICODE)) ?>"
+                       data-punto="<?= (int)$cli['punto_id'] ?>"
+                       data-ref="<?= e($cli['dir_lat'] !== null ? json_encode(['lat' => (float)$cli['dir_lat'], 'lng' => (float)$cli['dir_lng']]) : '') ?>">
+                    <h3>Tu kiosco de retiro</h3>
+                    <p class="muted small" id="mk-msg">Cargá tu dirección y te mostramos los kioscos más cercanos para que elijas dónde retirar.</p>
+                    <div class="aviso aviso-lejos" id="mk-lejos" hidden>
+                        <b>Parece que estás lejos de nuestra zona de cobertura.</b>
+                        <p id="mk-lejos-dato"></p>
+                        <p>Pero no te desanimes: cuando consigamos vendedores en tu zona, te lo vamos a hacer saber.</p>
+                        <p><b>¡Ánimo, coleccionista! Ningún héroe queda atrás.</b> 🦸</p>
+                        <button class="btn-texto" type="button" id="mk-ver-igual" hidden>Ver los kioscos igual</button>
+                    </div>
+                    <div id="mk-panel" hidden>
+                        <div class="mapa" id="mapa-mi-kiosco"></div>
+                        <div class="puntos-lista" id="mk-lista"></div>
+                    </div>
+                    <div class="punto-elegido" id="mk-elegido" hidden></div>
+                </aside>
+                <aside class="card">
+                    <h3>Sesión</h3>
+                    <p class="muted small">Ingresaste como <?= e($cli['email']) ?>.</p>
+                    <form method="post" action="<?= url('salir.php') ?>"><?= csrf_field() ?><button class="btn btn-linea btn-bloque" type="submit">Cerrar sesión</button></form>
+                </aside>
+            </div>
         </div>
     <?php endif; ?>
 

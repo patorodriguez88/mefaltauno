@@ -98,7 +98,7 @@ function mapaLeaflet(el, centro, zoom, opciones) {
     };
 }
 
-// Dirección → {lat, lng, nombre}: con Google si está cargado, si no con Nominatim (OpenStreetMap). Limitado a Argentina.
+// Dirección → {lat, lng, nombre, provincia}: con Google si está cargado, si no con Nominatim (OpenStreetMap). Limitado a Argentina.
 async function geocodificar(texto) {
     if (usaGoogle()) {
         try {
@@ -108,18 +108,19 @@ async function geocodificar(texto) {
             });
             if (!results.length) return null;
             const l = results[0].geometry.location;
-            return { lat: l.lat(), lng: l.lng(), nombre: results[0].formatted_address };
+            const prov = (results[0].address_components || []).find(c => c.types.includes('administrative_area_level_1'));
+            return { lat: l.lat(), lng: l.lng(), nombre: results[0].formatted_address, provincia: prov ? prov.long_name : '' };
         } catch (e) {
             if (e && e.code === 'ZERO_RESULTS') return null;
             throw new Error('No pudimos buscar la dirección. Probá de nuevo en unos segundos.');
         }
     }
-    const u = 'https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=ar&limit=1&accept-language=es&q=' + encodeURIComponent(texto);
+    const u = 'https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=ar&limit=1&addressdetails=1&accept-language=es&q=' + encodeURIComponent(texto);
     const r = await fetch(u, { headers: { 'Accept': 'application/json' } });
     if (!r.ok) throw new Error('No pudimos buscar la dirección. Probá de nuevo en unos segundos.');
     const d = await r.json();
     if (!d.length) return null;
-    return { lat: +d[0].lat, lng: +d[0].lon, nombre: d[0].display_name };
+    return { lat: +d[0].lat, lng: +d[0].lon, nombre: d[0].display_name, provincia: (d[0].address || {}).state || '' };
 }
 
 // El kiosco hace entrega a domicilio (dato informativo de Puntos de retiro, con su detalle opcional)
@@ -283,6 +284,169 @@ async function autocompletarDireccion(input, alElegir) {
     }
 }
 
+// ─── Mi cuenta: la dirección del cliente y su kiosco predeterminado ───────
+// Al salir de dirección, localidad o provincia se ubica la dirección. Si el kiosco más cercano queda a más de
+// LEJOS_KM, se avisa que está fuera de la zona (la cobertura la marcan los kioscos, no el nombre de la provincia).
+// Si está cerca, se abre el mapa con los más cercanos para elegir uno, que queda como predeterminado al guardar.
+const LEJOS_KM = 40;
+const CERCANOS = 5;
+
+function miKiosco() {
+    const cont = document.getElementById('mi-kiosco');
+    if (!cont) return;
+    const puntos = JSON.parse(cont.dataset.puntos || '[]');
+    const guardado = +cont.dataset.punto || 0;
+    const form = document.getElementById('form-perfil');
+    // Localidad puede ser la lista de Córdoba o texto libre: vale la que está habilitada
+    const campo = n => form.querySelector(`[name="${n}"]:not(:disabled)`);
+    const hLat = document.getElementById('mk-lat');
+    const hLng = document.getElementById('mk-lng');
+    const hPunto = document.getElementById('mk-punto');
+    const msg = document.getElementById('mk-msg');
+    const lejos = document.getElementById('mk-lejos');
+    const panel = document.getElementById('mk-panel');
+    const lista = document.getElementById('mk-lista');
+    const elegido = document.getElementById('mk-elegido');
+    const verIgual = document.getElementById('mk-ver-igual');
+
+    let mapa = null, yo = null, desde = null, consulta = 0;
+    const marcadores = {};
+    const norm = s => (s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+
+    function armarMapa() {
+        if (mapa) return;
+        mapa = crearMapa('mapa-mi-kiosco', null, 12);
+        puntos.forEach(p => {
+            marcadores[p.id] = mapa.marcador(p.lat, p.lng, {
+                html: `<b>${esc(p.nombre)}</b><br>${esc(p.direccion)}, ${esc(p.localidad)}${p.horario ? '<br><small>' + esc(p.horario) + '</small>' : ''}${domicilioHtml(p)}<br><button type="button" class="btn btn-primario btn-chico" style="margin-top:8px" onclick="elegirMiKiosco(${p.id})">Elegir este kiosco</button>`,
+                onClick: () => resaltar(p.id),
+            });
+        });
+    }
+
+    function resaltar(id) {
+        Object.entries(marcadores).forEach(([k, m]) => m.clase(+k === id ? 'activo' : ''));
+        lista.querySelectorAll('.punto').forEach(el => el.classList.toggle('activo', +el.dataset.id === id));
+    }
+
+    function mostrarElegido(id) {
+        const p = puntos.find(x => x.id === id);
+        if (!p) { elegido.hidden = true; return; }
+        const nota = id === guardado ? 'Es tu kiosco predeterminado.' : 'Tocá <b>Guardar</b> para que quede como tu kiosco predeterminado.';
+        elegido.innerHTML = `<b>Tu kiosco:</b> ${esc(p.nombre)} — ${esc(p.direccion)}, ${esc(p.localidad)}${p.horario ? ' · ' + esc(p.horario) : ''}<br><small>${nota} Lo podés cambiar cuando quieras.</small>`;
+        elegido.hidden = false;
+    }
+
+    window.elegirMiKiosco = function (id) {
+        hPunto.value = id;
+        resaltar(id);
+        const r = lista.querySelector(`input[value="${id}"]`);
+        if (r) r.checked = true;
+        mostrarElegido(id);
+        if (mapa) mapa.cerrarPopups();
+    };
+
+    function abrirPanel() {
+        lejos.hidden = true;
+        panel.hidden = false;
+        armarMapa();
+        const orden = puntos.map(p => ({ ...p, km: distanciaKm(desde, p) })).sort((a, b) => a.km - b.km);
+        const cerca = orden.slice(0, CERCANOS);
+        // El elegido siempre en la lista, aunque no esté entre los más cercanos
+        const sel = +hPunto.value;
+        if (sel && !cerca.some(p => p.id === sel)) { const p = orden.find(x => x.id === sel); if (p) cerca.push(p); }
+        lista.innerHTML = cerca.map(p => `
+            <label class="punto ${sel === p.id ? 'activo' : ''}" data-id="${p.id}">
+                <input type="radio" name="mk_radio" value="${p.id}" ${sel === p.id ? 'checked' : ''}>
+                <div>
+                    <strong>${esc(p.nombre)}</strong>
+                    <span>${esc(p.direccion)}, ${esc(p.localidad)}</span>
+                    ${p.horario ? `<span class="muted">${esc(p.horario)}</span>` : ''}
+                    ${domicilioHtml(p)}
+                </div>
+                <em>${fmtKm(p.km)}</em>
+            </label>`).join('');
+        lista.querySelectorAll('input').forEach(r => r.addEventListener('change', () => elegirMiKiosco(+r.value)));
+        if (yo) yo.quitar();
+        yo = mapa.marcador(desde.lat, desde.lng, { clase: 'yo', titulo: 'Tu dirección' });
+        mapa.encuadrar([[desde.lat, desde.lng], ...orden.slice(0, CERCANOS).map(p => [p.lat, p.lng])], 16);
+        if (sel) { resaltar(sel); mostrarElegido(sel); }
+    }
+
+    function avisoLejos(km, masCerca, enCordoba) {
+        panel.hidden = true;
+        elegido.hidden = true;   // un kiosco de Córdoba al lado del "estás lejos" confunde (vuelve con "Ver los kioscos igual")
+        document.getElementById('mk-lejos-dato').textContent = enCordoba && masCerca
+            ? `Por ahora no tenemos kioscos cerca de tu dirección: el más cercano está a ${fmtKm(km)}, en ${masCerca.localidad}.`
+            : 'Hacemos las entregas en kioscos de revistas y, por el momento, solo estamos operando en Córdoba, Argentina.';
+        verIgual.hidden = !masCerca;
+        lejos.hidden = false;
+    }
+
+    // pos: {lat, lng, provincia?}
+    function ubicar(pos) {
+        desde = { lat: +pos.lat, lng: +pos.lng };
+        if (!puntos.length) { msg.textContent = ''; return; }
+        const orden = puntos.map(p => ({ p, km: distanciaKm(desde, p) })).sort((a, b) => a.km - b.km);
+        const prov = norm(pos.provincia || campo('provincia').value);
+        const enCordoba = !prov || prov.includes('cordoba');
+        if (orden[0].km > LEJOS_KM) {
+            msg.textContent = '';
+            avisoLejos(orden[0].km, orden[0].p, enCordoba);
+            return;
+        }
+        // Sin kiosco elegido todavía: le marcamos el más cercano (lo puede cambiar)
+        if (!+hPunto.value) hPunto.value = orden[0].p.id;
+        msg.textContent = `Estos son los kioscos más cercanos a tu dirección. Elegí el que te quede más cómodo.`;
+        abrirPanel();
+    }
+
+    function sinUbicar(texto) {
+        hLat.value = hLng.value = '';
+        desde = null;
+        panel.hidden = true;
+        msg.textContent = texto;
+        // Sin ubicarla igual se puede avisar si escribió otra provincia
+        const prov = norm(campo('provincia').value);
+        if (prov && !prov.includes('cordoba')) avisoLejos(null, null, false); else lejos.hidden = true;
+    }
+
+    async function buscar() {
+        const dir = campo('direccion').value.trim();
+        const loc = campo('localidad').value.trim();
+        const prov = campo('provincia').value.trim();
+        if (dir.length < 4) { sinUbicar(''); return; }
+        if (!loc) { sinUbicar('Elegí tu localidad para ubicarte en el mapa.'); return; }
+        const id = ++consulta;
+        msg.textContent = 'Buscando tu dirección en el mapa…';
+        try {
+            const r = await geocodificar([dir, loc, prov, 'Argentina'].filter(Boolean).join(', '));
+            if (id !== consulta) return;   // ya cambió la dirección mientras buscábamos
+            if (!r) { sinUbicar('No encontramos esa dirección en el mapa. Revisá calle, altura y localidad.'); return; }
+            hLat.value = r.lat.toFixed(7);
+            hLng.value = r.lng.toFixed(7);
+            ubicar(r);
+        } catch (e) {
+            if (id === consulta) sinUbicar(e.message);
+        }
+    }
+
+    // Provincia, localidad y CP pueden cambiar juntos (el CP elige provincia y localidad): una sola búsqueda
+    let espera = null;
+    ['direccion', 'localidad', 'provincia'].forEach(n => form.querySelectorAll(`[name="${n}"]`).forEach(el => el.addEventListener('change', () => {
+        // La dirección cambió: las coordenadas guardadas ya no sirven hasta volver a ubicarla
+        hLat.value = hLng.value = '';
+        clearTimeout(espera);
+        espera = setTimeout(buscar, 250);
+    })));
+    verIgual.addEventListener('click', () => { if (desde) abrirPanel(); });
+
+    if (guardado) mostrarElegido(guardado);
+    const ref = cont.dataset.ref ? JSON.parse(cont.dataset.ref) : null;
+    if (ref) { hLat.value = ref.lat; hLng.value = ref.lng; ubicar(ref); }
+    else if (campo('direccion').value.trim().length >= 4) buscar();
+}
+
 // ─── Admin: ubicar un punto en el mapa ─────────────────────────────────────
 function editorPunto() {
     const el = document.getElementById('mapa-editor');
@@ -336,6 +500,7 @@ function iniciarMapas() {
     mapasIniciados = true;
     try {
         selectorPunto();
+        miKiosco();
         editorPunto();
         // Mapas propios de una página (ej. el listado del admin) que esperan a que cargue Google o Leaflet
         (window.mapasPendientes || []).forEach(f => f());
