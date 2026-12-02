@@ -16,6 +16,17 @@ if ($origen !== '') {
     $where[] = 's.origen = ?';
     $params[] = $origen;
 }
+// Rango de fechas de alta: así se separan las ferias (un solo QR en el banner, cada feria en sus días)
+$desde = preg_match('/^\d{4}-\d{2}-\d{2}$/', $_GET['desde'] ?? '') ? $_GET['desde'] : '';
+$hasta = preg_match('/^\d{4}-\d{2}-\d{2}$/', $_GET['hasta'] ?? '') ? $_GET['hasta'] : '';
+if ($desde !== '') {
+    $where[] = 's.created_at >= ?';
+    $params[] = $desde . ' 00:00:00';
+}
+if ($hasta !== '') {
+    $where[] = 's.created_at < DATE_ADD(?, INTERVAL 1 DAY)';
+    $params[] = $hasta;
+}
 if ($estado === 'activas') $where[] = 's.activo = 1';
 if ($estado === 'bajas') $where[] = 's.activo = 0';
 $buscar = trim($_GET['q'] ?? '');
@@ -47,6 +58,9 @@ $por_col = q("SELECT COALESCE(c.nombre, 'Novedades generales') AS nombre, s.cole
               GROUP BY s.coleccion_id, c.nombre ORDER BY n DESC")->fetchAll();
 $total = (int)q("SELECT COUNT(DISTINCT email) FROM suscripciones WHERE activo=1")->fetchColumn();
 $colecciones = q("SELECT id, nombre FROM colecciones ORDER BY nombre")->fetchAll();
+// Con un origen elegido: cuántas personas se sumaron cada día (en las ferias, cada jornada del stand)
+$por_dia = $origen !== '' ? q("SELECT DATE(created_at) AS dia, COUNT(DISTINCT email) AS n FROM suscripciones WHERE origen=?
+                               GROUP BY DATE(created_at) ORDER BY dia DESC LIMIT 60", [$origen])->fetchAll() : [];
 $origenes = q("SELECT origen, COUNT(DISTINCT email) AS n FROM suscripciones WHERE origen IS NOT NULL GROUP BY origen ORDER BY origen")->fetchAll();
 
 admin_header('Suscripciones', 'suscripciones');
@@ -77,6 +91,8 @@ admin_header('Suscripciones', 'suscripciones');
                 <option value="bajas" <?= $estado === 'bajas' ? 'selected' : '' ?>>Bajas</option>
                 <option value="todas" <?= $estado === 'todas' ? 'selected' : '' ?>>Todas</option>
             </select>
+            <label class="small muted" style="display:flex;align-items:center;gap:6px">Desde <input type="date" name="desde" value="<?= e($desde) ?>" onchange="this.form.submit()" style="width:auto"></label>
+            <label class="small muted" style="display:flex;align-items:center;gap:6px">Hasta <input type="date" name="hasta" value="<?= e($hasta) ?>" onchange="this.form.submit()" style="width:auto"></label>
             <input type="search" name="q" value="<?= e($buscar) ?>" placeholder="Email, nombre o teléfono" style="width:220px">
         </form>
         <div class="tabla-wrap">
@@ -98,6 +114,16 @@ admin_header('Suscripciones', 'suscripciones');
         </div>
     </div>
     <aside class="card">
+        <?php if ($por_dia): ?>
+            <h3>Por día · <?= e($origen) ?></h3>
+            <p class="muted small" style="margin-top:0">Personas que se sumaron cada día. Tocá un día para ver solo ese.</p>
+            <?php foreach ($por_dia as $p): ?>
+                <a class="resumen-fila small" style="text-decoration:none;color:inherit" href="?<?= e(http_build_query(array_merge($_GET, ['desde' => $p['dia'], 'hasta' => $p['dia']]))) ?>">
+                    <span><?= e(date('d/m/Y', strtotime($p['dia']))) ?></span><b><?= (int)$p['n'] ?></b></a>
+            <?php endforeach; ?>
+            <?php if ($desde !== '' || $hasta !== ''): ?><a class="small" href="?<?= e(http_build_query(array_diff_key($_GET, ['desde' => 1, 'hasta' => 1]))) ?>">Ver todas las fechas</a><?php endif; ?>
+            <hr style="border:0;border-top:1px solid var(--line);margin:16px 0">
+        <?php endif; ?>
         <h3>Por colección</h3>
         <?php foreach ($por_col as $p): ?>
             <a class="resumen-fila small" style="text-decoration:none;color:inherit" href="?col=<?= $p['coleccion_id'] ? (int)$p['coleccion_id'] : 'general' ?>">
