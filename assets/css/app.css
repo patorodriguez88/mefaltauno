@@ -1058,3 +1058,10 @@ table.tabla { width: 100%; border-collapse: collapse; font-size: .9rem; }
 .clave-retiro-etq { font-size: .75rem; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--teal); }
 .clave-retiro-palabra { display: inline-block; margin: 8px 0 10px; font-family: 'Bangers', var(--font-display); font-size: 2.1rem; line-height: 1.1; letter-spacing: .06em;
                         color: var(--teal-900); background: var(--yellow); border-radius: 10px; padding: 4px 16px; }
+
+/* ── Contacto en ferias (feria.php) ─────────────────────── */
+.feria-cols { max-height: 320px; overflow-y: auto; margin-top: 8px; border: 1.5px solid var(--line); border-radius: var(--radius-sm); padding: 4px 12px 10px; font-weight: 400; }
+.feria-cat { font-size: .75rem; font-weight: 800; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 12px 0 4px; }
+.feria-col { display: flex; gap: 10px; align-items: center; padding: 7px 0; cursor: pointer; font-size: .95rem; }
+.feria-col input { accent-color: var(--teal); width: 18px; height: 18px; flex: none; }
+.feria-col:has(input:checked) { color: var(--teal-900); font-weight: 700; }

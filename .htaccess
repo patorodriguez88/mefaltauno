@@ -29,4 +29,8 @@ Options -Indexes
     RewriteRule ^(libros|modelismo|juegos)/?$ https://www.mefaltauno.com.ar/colecciones.php?cat=$1 [R=301,L]
     RewriteRule ^terminos-y-condicion(i)?es/?$ https://www.mefaltauno.com.ar/terminos.php [R=301,L]
     RewriteRule ^(quienes-somos|preguntas-frecuentes|contacto)/?$ https://www.mefaltauno.com.ar/ [R=301,L]
+
+    # QR del stand en ferias: www.mefaltauno.com.ar/feria (y /feria/<evento> para saber de qué feria vino cada contacto)
+    RewriteRule ^feria/?$ feria.php [QSA,L]
+    RewriteRule ^feria/([a-z0-9-]+)/?$ feria.php?e=$1 [QSA,L]
 </IfModule>

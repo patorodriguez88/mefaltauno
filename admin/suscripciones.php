@@ -11,6 +11,11 @@ if ($col === 'general') {
     $where[] = 's.coleccion_id = ?';
     $params[] = (int)$col;
 }
+$origen = $_GET['origen'] ?? '';
+if ($origen !== '') {
+    $where[] = 's.origen = ?';
+    $params[] = $origen;
+}
 if ($estado === 'activas') $where[] = 's.activo = 1';
 if ($estado === 'bajas') $where[] = 's.activo = 0';
 $buscar = trim($_GET['q'] ?? '');
@@ -42,6 +47,7 @@ $por_col = q("SELECT COALESCE(c.nombre, 'Novedades generales') AS nombre, s.cole
               GROUP BY s.coleccion_id, c.nombre ORDER BY n DESC")->fetchAll();
 $total = (int)q("SELECT COUNT(DISTINCT email) FROM suscripciones WHERE activo=1")->fetchColumn();
 $colecciones = q("SELECT id, nombre FROM colecciones ORDER BY nombre")->fetchAll();
+$origenes = q("SELECT origen, COUNT(DISTINCT email) AS n FROM suscripciones WHERE origen IS NOT NULL GROUP BY origen ORDER BY origen")->fetchAll();
 
 admin_header('Suscripciones', 'suscripciones');
 ?>
@@ -49,7 +55,7 @@ admin_header('Suscripciones', 'suscripciones');
 <div class="section-head">
     <div>
         <h1 style="margin:0">Suscripciones</h1>
-        <p class="muted" style="margin:0"><b><?= $total ?></b> personas suscriptas. Se suman desde cada colección y desde “Sumate a la liga” en el pie de la web.</p>
+        <p class="muted" style="margin:0"><b><?= $total ?></b> personas suscriptas. Se suman desde cada colección, desde “Sumate a la liga” en el pie de la web y desde el QR de las ferias (<a href="<?= url('feria') ?>" target="_blank">/feria</a>).</p>
     </div>
     <a class="btn btn-teal btn-chico" href="?<?= e(http_build_query(array_merge($_GET, ['formato' => 'csv']))) ?>">⬇ Descargar para Excel</a>
 </div>
@@ -61,6 +67,10 @@ admin_header('Suscripciones', 'suscripciones');
                 <option value="">Todas las colecciones</option>
                 <option value="general" <?= $col === 'general' ? 'selected' : '' ?>>Novedades generales</option>
                 <?php foreach ($colecciones as $c): ?><option value="<?= (int)$c['id'] ?>" <?= $col === (string)$c['id'] ? 'selected' : '' ?>><?= e($c['nombre']) ?></option><?php endforeach; ?>
+            </select>
+            <select name="origen" onchange="this.form.submit()" style="width:auto">
+                <option value="">Todos los orígenes</option>
+                <?php foreach ($origenes as $o): ?><option value="<?= e($o['origen']) ?>" <?= $origen === $o['origen'] ? 'selected' : '' ?>><?= e($o['origen']) ?> (<?= (int)$o['n'] ?>)</option><?php endforeach; ?>
             </select>
             <select name="estado" onchange="this.form.submit()" style="width:auto">
                 <option value="activas" <?= $estado === 'activas' ? 'selected' : '' ?>>Activas</option>
