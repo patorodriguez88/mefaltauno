@@ -16,7 +16,7 @@ $sols = q("SELECT s.*, c.nombre, c.apellido, c.email,
                    WHERE si.solicitud_id=s.id AND " . SQL_POR_SALIR . ") AS por_salir,
                   (SELECT COUNT(*) FROM solicitud_items WHERE solicitud_id=s.id) AS cant_items
            FROM solicitudes s JOIN clientes c ON c.id=s.cliente_id
-           WHERE $where ORDER BY FIELD(s.estado,'pendiente','buscando','conseguido','no_disponible','cancelada'), s.created_at
+           WHERE $where ORDER BY FIELD(s.estado,'pendiente','buscando','conseguido','vencida','no_disponible','cancelada'), s.created_at
            LIMIT 300", $params)->fetchAll();
 
 admin_header('Me faltan', 'faltantes');
@@ -35,6 +35,7 @@ admin_header('Me faltan', 'faltantes');
         </select>
     </form>
 </div>
+<?php faltantes_tabs('pedido'); ?>
 
 <div class="tabla-wrap">
     <table class="tabla">

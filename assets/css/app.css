@@ -330,6 +330,10 @@ body.con-barra .toast { bottom: 100px; }
 .reserva-box form { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 0; }
 .reserva-box select, .reserva-box input { padding: 6px 8px; font-size: .88rem; width: auto; }
 @media (max-width: 560px) { .reserva-box { padding-left: 0; } }
+.fila-stock { display: flex; gap: 6px; flex-wrap: wrap; }
+.tabla-fila form { margin: 0; }
+.fila-asignar { display: flex; gap: 6px; align-items: center; }
+.fila-asignar select { padding: 6px 8px; font-size: .88rem; width: auto; max-width: 280px; }
 .linea img, .linea .foto-vacia { width: 72px; height: 72px; flex: none; border-radius: var(--radius-sm); object-fit: cover; background: var(--teal-50); }
 .foto-vacia { display: inline-grid; place-items: center; font-size: 1.6rem; color: var(--muted); background: var(--teal-50); }
 .linea-titulo { font-weight: 600; line-height: 1.3; }

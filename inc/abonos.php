@@ -4,7 +4,8 @@
 // - Cubre del número siguiente al que va saliendo en adelante (desde_numero). Los anteriores se piden con "Conseguímelo".
 // - Solo guarda lo que llega después de abonarse o reactivarlo (activo_desde): lo que ya está en stock se compra directo.
 // - Puede sacar números puntuales (abono_excluidos); los que marca "Lo tengo" o ya compró no se le guardan.
-// - Tiene prioridad sobre los pedidos sueltos de "Me falta" (reservas_asignar), por orden de abono.
+// - Tiene prioridad sobre los pedidos sueltos de "Me falta", por orden de abono; solo pasan antes los que el
+//   operador marcó con ⭐ (fila_item, inc/reservas.php).
 // - Si deja vencer ABONO_VENCIDAS_PAUSA reservas seguidas, se pausa y se le avisa; comprar una lo pone en cero.
 // No pasa por la lista de faltantes del operador: es stock que ya está previsto que entre.
 
@@ -63,30 +64,19 @@ function abono_cubiertos(array $abono): array {
     return [$cub, $exc];
 }
 
-/** Guarda los números con stock libre a los abonados que les toca. Devuelve cuántas reservas creó. */
-function abonos_asignar(): int {
-    $candidatos = q("SELECT i.id AS item_id, a.id AS abono_id, a.cliente_id
-                     FROM abonos a
-                     JOIN colecciones c ON c.id=a.coleccion_id AND c.activa=1 AND c.proximamente=0
-                     JOIN items i ON i.coleccion_id=a.coleccion_id AND i.numero>=a.desde_numero AND i.activo=1 AND i.congelado=0 AND i.stock>0
-                                  AND i.llegada_at >= a.activo_desde
-                     WHERE a.estado='activo'
-                       AND NOT EXISTS (SELECT 1 FROM abono_excluidos ae WHERE ae.cliente_id=a.cliente_id AND ae.item_id=i.id)
-                       AND NOT EXISTS (SELECT 1 FROM cliente_items ci WHERE ci.cliente_id=a.cliente_id AND ci.item_id=i.id)
-                       AND NOT EXISTS (SELECT 1 FROM reservas r WHERE r.item_id=i.id AND r.cliente_id=a.cliente_id AND (r.abono_id=a.id OR r.estado='activa'))
-                       AND NOT EXISTS (SELECT 1 FROM pedido_items pi JOIN pedidos p ON p.id=pi.pedido_id
-                                       WHERE pi.item_id=i.id AND p.cliente_id=a.cliente_id AND p.estado<>'cancelado')
-                     ORDER BY i.id, a.created_at, a.id")->fetchAll();
-    $avisos = [];
-    foreach ($candidatos as $c) {
-        $it = q("SELECT id, stock, congelado, limite FROM items WHERE id=?", [$c['item_id']])->fetch();
-        if (reservas_libres($it) < 1) continue;
-        $rid = reserva_crear((int)$c['item_id'], (int)$c['cliente_id'], null, 'abono', 'Abono');
-        q("UPDATE reservas SET abono_id=? WHERE id=?", [$c['abono_id'], $rid]);
-        $avisos[(int)$c['cliente_id']][] = $rid;
-    }
-    foreach ($avisos as $cliente_id => $rids) abono_mail_reservas($cliente_id, $rids);
-    return array_sum(array_map('count', $avisos));
+/** Los abonados que esperan un número, por orden de abono (para fila_item, inc/reservas.php). */
+function abonos_en_fila(int $item_id): array {
+    return q("SELECT a.id AS abono_id, a.cliente_id, a.created_at AS desde, c.nombre, c.apellido, c.email
+              FROM items i JOIN abonos a ON a.coleccion_id=i.coleccion_id AND a.estado='activo' AND i.numero>=a.desde_numero
+              JOIN clientes c ON c.id=a.cliente_id
+              WHERE i.id=? AND (i.stock<=0 OR i.llegada_at >= a.activo_desde)
+                AND NOT EXISTS (SELECT 1 FROM abono_excluidos ae WHERE ae.cliente_id=a.cliente_id AND ae.item_id=i.id)
+                AND NOT EXISTS (SELECT 1 FROM cliente_items ci WHERE ci.cliente_id=a.cliente_id AND ci.item_id=i.id)
+                AND NOT EXISTS (SELECT 1 FROM reservas r WHERE r.item_id=i.id AND r.cliente_id=a.cliente_id
+                                AND ((r.abono_id=a.id AND r.estado<>'pasada') OR r.estado='activa'))
+                AND NOT EXISTS (SELECT 1 FROM pedido_items pi JOIN pedidos p ON p.id=pi.pedido_id
+                                WHERE pi.item_id=i.id AND p.cliente_id=a.cliente_id AND p.estado<>'cancelado')
+              ORDER BY a.created_at, a.id", [$item_id])->fetchAll();
 }
 
 // Un solo mail por cliente con todo lo que se le guardó en esta pasada

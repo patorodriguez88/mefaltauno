@@ -130,7 +130,9 @@ require __DIR__ . '/inc/header.php';
         <?php endif; ?>
         <div class="lista">
             <?php foreach ($sols as $s):
-                $its = q("SELECT si.descripcion, c.slug FROM solicitud_items si LEFT JOIN items i ON i.id=si.item_id LEFT JOIN colecciones c ON c.id=i.coleccion_id WHERE si.solicitud_id=?", [$s['id']])->fetchAll(); ?>
+                // Cómo va cada número: la última reserva que tuvo (si se le pasó a otro cliente, sigue en búsqueda)
+                $its = q("SELECT si.descripcion, c.slug, r.estado AS reserva, r.vence_at FROM solicitud_items si
+                          LEFT JOIN reservas r ON r.id=(SELECT MAX(r2.id) FROM reservas r2 WHERE r2.solicitud_item_id=si.id) LEFT JOIN items i ON i.id=si.item_id LEFT JOIN colecciones c ON c.id=i.coleccion_id WHERE si.solicitud_id=?", [$s['id']])->fetchAll(); ?>
                 <div class="card">
                     <div class="section-head" style="margin-bottom:8px">
                         <div><b>Misión de búsqueda #<?= (int)$s['id'] ?></b> <span class="muted small">· <?= fecha($s['created_at'], false) ?></span></div>
@@ -138,8 +140,16 @@ require __DIR__ . '/inc/header.php';
                     </div>
                     <p class="muted small" style="margin:0 0 8px"><?= e(ESTADOS_SOLICITUD[$s['estado']][1] ?? '') ?></p>
                     <ul style="margin:0 0 8px;padding-left:20px">
-                        <?php foreach ($its as $i): ?>
-                            <li><?= $i['slug'] ? '<a href="' . url('coleccion.php?c=' . urlencode($i['slug'])) . '">' . e($i['descripcion']) . '</a>' : e($i['descripcion']) ?></li>
+                        <?php $hubo = array_filter(array_column($its, 'reserva')); foreach ($its as $i): ?>
+                            <li><?= $i['slug'] ? '<a href="' . url('coleccion.php?c=' . urlencode($i['slug'])) . '">' . e($i['descripcion']) . '</a>' : e($i['descripcion']) ?>
+                                <?php if ($hubo && in_array($s['estado'], ['pendiente', 'buscando', 'conseguido', 'vencida'], true)): ?>
+                                    <?= match ($i['reserva']) {
+                                        'activa'              => '<span class="badge badge-verde">Te lo guardamos hasta el ' . e(fecha($i['vence_at'])) . '</span>',
+                                        'usada'               => '<span class="badge badge-azul">Comprado</span>',
+                                        'vencida', 'liberada' => '<span class="badge badge-gris">Reserva vencida</span>',
+                                        default               => '<span class="badge badge-amarillo">En búsqueda</span>',
+                                    } ?>
+                                <?php endif; ?></li>
                         <?php endforeach; ?>
                     </ul>
                     <?php if ($s['respuesta']): ?>

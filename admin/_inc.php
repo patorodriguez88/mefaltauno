@@ -108,12 +108,24 @@ function admin_footer(): void {
     require dirname(__DIR__) . '/inc/final.php';
 }
 
+// Las dos vistas de "Me faltan": por pedido (faltantes.php) y por número, con su fila (fila.php)
+function faltantes_tabs(string $activa): void {
+    echo '<nav class="tabs" style="margin:0 0 16px"><a href="' . url('admin/faltantes.php') . '" class="' . ($activa === 'pedido' ? 'activo' : '') . '">Por pedido</a>'
+        . '<a href="' . url('admin/fila.php') . '" class="' . ($activa === 'numero' ? 'activo' : '') . '">Por número</a></nav>';
+}
+
+// Al cerrar o borrar una búsqueda, sus ⭐ se van con ella
+function solicitud_sacar_prioridades(int $id): void {
+    q("DELETE pr FROM prioridades pr JOIN solicitud_items si ON si.item_id=pr.item_id JOIN solicitudes s ON s.id=si.solicitud_id AND s.cliente_id=pr.cliente_id WHERE s.id=?", [$id]);
+}
+
 // Borra una solicitud de prueba (solo maestros, admin/solicitud.php). Sus reservas activas se liberan y el número
 // vuelve a la venta o pasa a la siguiente búsqueda en espera.
 function solicitud_borrar(int $id): void {
     $db = db();
     $db->beginTransaction();
     $si = "SELECT id FROM solicitud_items WHERE solicitud_id=?";
+    solicitud_sacar_prioridades($id);
     q("UPDATE reservas SET estado='liberada' WHERE estado='activa' AND solicitud_item_id IN ($si)", [$id]);
     q("UPDATE reservas SET solicitud_item_id=NULL WHERE solicitud_item_id IN ($si)", [$id]);
     q("DELETE FROM historial WHERE entidad='solicitud' AND entidad_id=?", [$id]);
@@ -131,6 +143,7 @@ function solicitud_cambiar_estado(int $id, string $nuevo, ?string $respuesta, bo
     $respuesta = $respuesta !== null ? trim($respuesta) : null;
     if ($s['estado'] === $nuevo && ($respuesta ?? '') === ($s['respuesta'] ?? '')) return;
     q("UPDATE solicitudes SET estado=?, respuesta=? WHERE id=?", [$nuevo, $respuesta ?: null, $id]);
+    if (in_array($nuevo, ['cancelada', 'no_disponible'], true)) solicitud_sacar_prioridades($id);
     registrar_historial('solicitud', $id, $nuevo, $respuesta, $usuario);
     if ($avisar) {
         require_once dirname(__DIR__) . '/inc/notificaciones.php';

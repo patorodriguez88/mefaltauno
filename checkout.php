@@ -81,7 +81,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 registrar_movimiento((int)$it['id'], 'venta', -$fis, ['pedido_id' => $pid, 'cliente_id' => (int)$cli['id']]);
                 if ($enc) registrar_movimiento((int)$it['id'], 'encargue', 0, ['pedido_id' => $pid, 'cliente_id' => (int)$cli['id'],
                                                                                 'detalle' => "$enc u. por encargue a Brihet (no sale del depósito)"]);
-                if ($fis) reservas_usar((int)$cli['id'], (int)$it['id'], $fis, $pid);
+                reservas_usar((int)$cli['id'], (int)$it['id'], (int)$l['cantidad'], $pid);
                 q("INSERT IGNORE INTO cliente_colecciones (cliente_id, coleccion_id) VALUES (?,?)", [$cli['id'], $it['coleccion_id']]);
             }
             registrar_historial('pedido', $pid, 'pendiente', null, nombre_cliente($cli));

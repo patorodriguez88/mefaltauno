@@ -713,6 +713,29 @@ function schema_pasos(): array {
         44 => [
             "ALTER TABLE pedidos ADD COLUMN palabra_clave VARCHAR(40) NULL",
         ],
+
+        // La fila de cada número (inc/reservas.php, admin/fila.php): ⭐ del operador, quién hizo cada reserva y de qué
+        // reserva salió la unidad cuando se la pasó de un cliente a otro.
+        // Las búsquedas que vencieron sin compra dejan de figurar en "¡Lo encontramos!". Las de varios números que
+        // quedaron trabadas por uno solo NO se tocan acá, porque al destrabarlas salen mails: lo decide el operador
+        // en admin/fila.php (busquedas_trabadas).
+        45 => [
+            "CREATE TABLE IF NOT EXISTS prioridades (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                item_id INT NOT NULL,
+                cliente_id INT NOT NULL,
+                usuario VARCHAR(160) NULL,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE KEY uniq_prioridad (item_id, cliente_id),
+                CONSTRAINT fk_prio_item FOREIGN KEY (item_id) REFERENCES items(id) ON DELETE CASCADE,
+                CONSTRAINT fk_prio_cli FOREIGN KEY (cliente_id) REFERENCES clientes(id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            "ALTER TABLE reservas ADD COLUMN usuario VARCHAR(160) NULL AFTER origen, ADD COLUMN viene_de INT NULL AFTER usuario",
+            "UPDATE solicitudes s SET s.estado='vencida' WHERE s.estado='conseguido'
+                AND EXISTS (SELECT 1 FROM solicitud_items si JOIN reservas r ON r.solicitud_item_id=si.id WHERE si.solicitud_id=s.id)
+                AND NOT EXISTS (SELECT 1 FROM solicitud_items si LEFT JOIN reservas r ON r.solicitud_item_id=si.id
+                                WHERE si.solicitud_id=s.id AND (r.id IS NULL OR r.estado IN ('activa','usada')))",
+        ],
     ];
 }
 

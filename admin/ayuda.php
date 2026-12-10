@@ -19,6 +19,7 @@ $MENU = [
     ['faltantes', 'Me faltan', 'Los números que los clientes nos pidieron conseguir (“Conseguímelo”).', [
         'Cada pedido de búsqueda arranca en <i>Misión recibida</i>. Pasalo a <i>En búsqueda</i> cuando salgas a buscarlo, y respondé al cliente desde ahí.',
         'Si el número aparece en stock, el sistema se lo <b>reserva solo por ' . RESERVA_HORAS . ' h</b> y le avisa. También podés reservar a mano, extender o liberar desde el pedido.',
+        'En <b>Por número</b> (o “Ver la fila”) ves quién espera cada número y en qué orden. <b>☆ Dar prioridad</b> pone a alguien primero, aunque todavía no haya stock. <b>Asignar</b> le da una unidad en el momento: si la tenía reservada otro cliente, se la pasa; a ese cliente le avisamos por mail y vuelve a su lugar en la fila.',
         'Los que dicen <span class="badge badge-azul">Por salir</span> son números que todavía no salieron: no hay que buscarlos, se reservan solos cuando llegan.',
     ]],
     ['colecciones', 'Productos y stock', 'Las colecciones, sus números, precios y stock.', [
@@ -108,7 +109,7 @@ admin_header('Ayuda', 'ayuda');
         <div class="card"><h3>Sus colecciones</h3><p>Suma colecciones a <b>Mis colecciones</b> y marca <b>“Lo tengo”</b> en los números que ya tiene, los haya comprado acá o no. Es su libreta: ve su progreso (“1 de 119 · te faltan 118”).</p></div>
         <div class="card"><h3>Disponibilidad</h3><p><b>Entrega en 24 h:</b> está en nuestro depósito. <b>Por encargue:</b> lo tiene el editor y se pide después de la compra, con sus plazos. <b>En camino:</b> ese número ya está en un pedido suyo sin retirar.</p></div>
         <div class="card"><h3>“Conseguímelo”</h3><p>Tilda “Lo quiero” en números sin stock y nos pide que los busquemos. Te llega a <b>Me faltan</b>. Cuando aparece stock, se le reserva <?= RESERVA_HORAS ?> h y le avisamos.</p></div>
-        <div class="card"><h3>“La colecciono” (abono)</h3><p>En colecciones <b>En la calle</b> o <b>Próximamente</b>. Cada número nuevo que llega al depósito se le reserva <?= RESERVA_HORAS ?> h con un mail; no se le cobra nada solo. Puede destildar números. Tiene prioridad sobre los pedidos sueltos. Si deja vencer <?= ABONO_VENCIDAS_PAUSA ?> reservas seguidas, se pausa y le avisamos. No pasa por Me faltan.</p></div>
+        <div class="card"><h3>“La colecciono” (abono)</h3><p>En colecciones <b>En la calle</b> o <b>Próximamente</b>. Cada número nuevo que llega al depósito se le reserva <?= RESERVA_HORAS ?> h con un mail; no se le cobra nada solo. Puede destildar números. Tiene prioridad sobre los pedidos sueltos (solo pasan antes los que marcás con ⭐). Si deja vencer <?= ABONO_VENCIDAS_PAUSA ?> reservas seguidas, se pausa y le avisamos. No pasa por Me faltan.</p></div>
         <div class="card"><h3>Próximamente y fechas</h3><p>Las colecciones Próximamente se ven pero no se venden. Cada número muestra “Sale aprox. el…”, calculado con las fechas que cargás en la colección.</p></div>
         <div class="card"><h3>Comprar</h3><p>Elige su <b>kiosco</b> en el mapa (ve cuáles hacen <b>entrega a domicilio</b>); la próxima vez ya le aparece el mismo y el mapa solo si quiere cambiarlo. Paga con Mercado Pago (en una ventana dentro de la tienda) o por transferencia.</p></div>
         <div class="card"><h3>Mails que recibe</h3><p>Al comprar, en cada cambio de estado de su pedido, cuando le reservamos un número y cuando contestás una búsqueda. Las campañas de Marketing, con su link de baja.</p></div>
@@ -133,7 +134,7 @@ admin_header('Ayuda', 'ayuda');
     <p class="muted">Cada pocos minutos el servidor corre una tarea que:</p>
     <ul class="ayuda-lista">
         <li>Trae de <b>WePoint el stock</b> de cada número y marca las <b>llegadas</b> (los que pasaron de no tener a tener).</li>
-        <li>Con lo que llegó, <b>reserva</b> primero a los abonados y después a quienes lo buscaban, y les manda el mail. Libera las reservas vencidas y se las pasa al siguiente.</li>
+        <li>Con lo que llegó, <b>reserva</b> primero a los que marcaste con ⭐, después a los abonados y después a quienes lo buscaban, y les manda el mail. Libera las reservas vencidas y se las pasa al siguiente.</li>
         <li>Actualiza el <b>estado de los pedidos</b> según WePoint y crea el envío de <b>Caddy</b> cuando el depósito lo deja listo.</li>
         <li>Envía las <b>tandas</b> pendientes de las campañas de Marketing.</li>
         <li>Revisa los pagos de <b>Mercado Pago</b> que hayan quedado sin confirmar (además, Mercado Pago avisa al instante cada pago).</li>

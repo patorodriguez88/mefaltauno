@@ -29,7 +29,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['accion'] ?? '', ['
                 reserva_crear((int)$it['id'], (int)$si['cliente_id'], (int)$si['id'], 'manual', nombre_cliente($admin), 'encargue');
                 flash('ok', 'Reservado por encargue (stock de Brihet) por ' . RESERVA_HORAS . ' horas y avisado por mail. Cuando lo compre, se lo pedís a Brihet desde el pedido.');
             } else {
-                throw new Exception('No hay unidades libres ni en el depósito ni en Brihet. Liberá otra reserva o esperá stock.');
+                throw new Exception('No hay unidades libres ni en el depósito ni en Brihet. Desde “Ver la fila” podés darle prioridad o pasarle la reserva de otro cliente.');
             }
         } else {
             $r = q("SELECT * FROM reservas WHERE id=? AND solicitud_item_id=? AND estado='activa'", [(int)($_POST['reserva_id'] ?? 0), $si['id']])->fetch();
@@ -40,7 +40,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['accion'] ?? '', ['
                 flash('ok', 'Reserva extendida ' . RESERVA_HORAS . ' horas.');
             } else {
                 q("UPDATE reservas SET estado='liberada' WHERE id=?", [$r['id']]);
-                registrar_historial('solicitud', $id, 'conseguido', 'Se liberó la reserva: el número volvió a la venta.', nombre_cliente($admin));
+                registrar_historial('solicitud', $id, 'vencida', 'Se liberó la reserva de ' . item_nombre((int)$r['item_id']) . '.', nombre_cliente($admin));
+                solicitud_actualizar($id, 'Liberamos la reserva de ' . item_nombre((int)$r['item_id']) . '. Si todavía lo querés, pedilo de nuevo desde la colección.');
                 reservas_mapa(true);
                 $n = reservas_asignar();
                 flash('ok', 'Reserva liberada.' . ($n ? ' Pasó a la siguiente búsqueda en espera.' : ''));
@@ -82,7 +83,7 @@ foreach (q("SELECT r.* FROM reservas r JOIN solicitud_items si ON si.id=r.solici
     $reservas[(int)$r['solicitud_item_id']][] = $r;
 }
 $cols = q("SELECT id, nombre FROM colecciones ORDER BY nombre")->fetchAll();
-$ESTADO_RESERVA = ['activa' => ['Reservado', 'badge-verde'], 'usada' => ['Comprado', 'badge-azul'], 'vencida' => ['Venció', 'badge-gris'], 'liberada' => ['Liberada', 'badge-gris']];
+$ESTADO_RESERVA = ['activa' => ['Reservado', 'badge-verde'], 'usada' => ['Comprado', 'badge-azul'], 'vencida' => ['Venció', 'badge-gris'], 'liberada' => ['Liberada', 'badge-gris'], 'pasada' => ['Pasó a otro cliente', 'badge-gris']];
 
 admin_header('Faltante #' . $id, 'faltantes');
 ?>
@@ -136,6 +137,9 @@ admin_header('Faltante #' . $id, 'faltantes');
                             <form method="post"><?= csrf_field() ?><input type="hidden" name="accion" value="reservar"><input type="hidden" name="si_id" value="<?= (int)$i['id'] ?>">
                                 <button class="btn btn-linea btn-chico" type="submit" title="<?= $por_encargue ? 'No hay en el depósito: se le guarda una unidad del stock de Brihet y la entrega queda sujeta a los plazos del editor' : 'Se le guarda una unidad del depósito' ?>"><?= $por_encargue ? '📦 Reservar por encargue' : 'Reservar ahora' ?></button></form>
                         <?php endif; ?>
+                        <?php $lugar = null; $fila_i = $activa ? [] : fila_item((int)$i['item_id']);
+                              foreach ($fila_i as $n => $f) if ((int)$f['cliente_id'] === (int)$s['cliente_id']) $lugar = $n + 1; ?>
+                        <a class="small" href="<?= url('admin/fila.php?item=' . (int)$i['item_id']) ?>"><?= $lugar ? ($fila_i[$lugar - 1]['prioridad_at'] ? '⭐ ' : '') . "Ver la fila: {$lugar}.º de " . count($fila_i) : 'Ver la fila' ?></a>
                         <?php foreach (array_slice($reservas[(int)$i['id']] ?? [], $activa ? 1 : 0) as $r): [$lbl, $cls] = $ESTADO_RESERVA[$r['estado']] ?? [$r['estado'], 'badge-gris']; ?>
                             <span class="small muted">· <?= e($lbl) ?> (<?= e(fecha($r['created_at'])) ?><?= $r['origen'] === 'manual' ? ', a mano' : '' ?>)</span>
                         <?php endforeach; ?>
@@ -158,7 +162,7 @@ admin_header('Faltante #' . $id, 'faltantes');
             <h3>Responder</h3>
             <label class="campo">Estado
                 <select name="estado">
-                    <?php foreach (ESTADOS_SOLICITUD as $k => [$l]): ?><option value="<?= $k ?>" <?= $s['estado'] === $k ? 'selected' : '' ?>><?= e($l) ?></option><?php endforeach; ?>
+                    <?php foreach (ESTADOS_SOLICITUD as $k => [$l]): if ($k === 'vencida' && $s['estado'] !== $k) continue; /* la pone el sistema */ ?><option value="<?= $k ?>" <?= $s['estado'] === $k ? 'selected' : '' ?>><?= e($l) ?></option><?php endforeach; ?>
                 </select>
             </label>
             <label class="campo">Mensaje para el cliente <small>(lo ve en su cuenta y le llega por mail)</small>

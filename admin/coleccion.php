@@ -147,7 +147,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     redirect('admin/coleccion.php?id=' . $id);
 }
 
-$items = q("SELECT i.*, (SELECT COUNT(*) FROM item_fotos f WHERE f.item_id=i.id) AS fotos_extra, (SELECT COUNT(*) FROM solicitud_items si JOIN solicitudes s ON s.id=si.solicitud_id WHERE si.item_id=i.id AND s.estado IN ('pendiente','buscando')) AS pedidos
+$items = q("SELECT i.*, (SELECT COUNT(*) FROM item_fotos f WHERE f.item_id=i.id) AS fotos_extra, (SELECT COUNT(*) FROM solicitud_items si JOIN solicitudes s ON s.id=si.solicitud_id WHERE si.item_id=i.id AND " . SQL_EN_FILA . ") AS pedidos
             FROM items i WHERE coleccion_id=? ORDER BY numero", [$id])->fetchAll();
 
 $salidas = salidas_coleccion($col);
@@ -276,7 +276,7 @@ admin_header($col['nombre'], 'colecciones');
                     <td><input type="number" name="<?= $n ?>[numero]" value="<?= (int)$it['numero'] ?>" class="in-num"></td>
                     <td class="td-titulo">
                         <input type="text" name="<?= $n ?>[titulo]" value="<?= e($it['titulo']) ?>">
-                        <?php if ($it['pedidos']): ?><div class="small" style="margin-top:4px"><span class="badge badge-amarillo"><?= (int)$it['pedidos'] ?> lo piden</span></div><?php endif; ?>
+                        <?php if ($it['pedidos']): ?><div class="small" style="margin-top:4px"><a class="badge badge-amarillo" href="<?= url('admin/fila.php?item=' . (int)$it['id']) ?>" title="Ver la fila: quién espera y en qué orden"><?= (int)$it['pedidos'] ?> lo piden</a></div><?php endif; ?>
                     </td>
                     <td>
                         <div class="precio-par">
@@ -356,6 +356,7 @@ admin_header($col['nombre'], 'colecciones');
 // Stock de un número: al tocar "Se vende" se abre a la derecha de dónde sale cada unidad
 (() => {
     const cajon = document.getElementById('cajon-stock'), cuerpo = document.getElementById('cajon-cuerpo');
+    const FILA_URL = <?= json_encode(url('admin/fila.php?item=')) ?>;
     const esc = t => String(t ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     const fila = (txt, n, clase = '') => `<div class="cajon-fila ${clase}"><span>${txt}</span><b>${n}</b></div>`;
     document.addEventListener('click', ev => {
@@ -400,7 +401,8 @@ admin_header($col['nombre'], 'colecciones');
             <section class="cajon-final">
                 ${fila('Disponible para vender en total', d.total, 'total grande')}
                 ${d.max_cliente !== null ? `<p class="cajon-nota">Cada cliente puede comprar como máximo ${d.max_cliente}.</p>` : ''}
-            </section>`;
+            </section>
+            <p><a href="${FILA_URL}${d.id}">Ver la fila: quién lo espera y a quién le toca</a></p>`;
         cajon.showModal();
         movimientos(d.id);
         kardexWepoint(d.id);

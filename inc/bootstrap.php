@@ -336,6 +336,7 @@ function num(int $n): string {
 
 // Estado de cada número de una colección para un cliente:
 // tengo | en_camino (en un pedido activo) | buscando (en una solicitud activa) | falta
+// Un número con la reserva vencida vuelve a "falta", así lo puede pedir de nuevo.
 function estados_items(int $cliente_id, ?int $coleccion_id = null): array {
     $filtro = $coleccion_id ? ' AND i.coleccion_id = ' . (int)$coleccion_id : '';
     $out = [];
@@ -347,7 +348,9 @@ function estados_items(int $cliente_id, ?int $coleccion_id = null): array {
         $out[$r['item_id']] = $out[$r['item_id']] ?? 'en_camino';
     }
     foreach (q("SELECT DISTINCT si.item_id FROM solicitud_items si JOIN solicitudes s ON s.id=si.solicitud_id JOIN items i ON i.id=si.item_id
-                WHERE s.cliente_id=? AND s.estado IN ('pendiente','buscando','conseguido') $filtro", [$cliente_id]) as $r) {
+                WHERE s.cliente_id=? AND s.estado IN ('pendiente','buscando','conseguido')
+                  AND (EXISTS (SELECT 1 FROM reservas r WHERE r.solicitud_item_id=si.id AND r.estado='activa')
+                       OR NOT EXISTS (SELECT 1 FROM reservas r WHERE r.solicitud_item_id=si.id AND r.estado<>'pasada')) $filtro", [$cliente_id]) as $r) {
         $out[$r['item_id']] = $out[$r['item_id']] ?? 'buscando';
     }
     return $out;
@@ -376,6 +379,7 @@ const ESTADOS_SOLICITUD = [
     'pendiente'     => ['Misión recibida',      'Recibimos tu pedido. En breve salimos a buscarlo.', 'amarillo'],
     'buscando'      => ['En búsqueda',          'Nuestro equipo ya está rastreándolo para vos.', 'azul'],
     'conseguido'    => ['¡Lo encontramos!',     '¡Lo encontramos! Te contactamos para coordinar la entrega.', 'verde'],
+    'vencida'       => ['Reserva vencida',      'Te lo guardamos y se venció el plazo sin la compra. Si todavía lo querés, pedilo de nuevo.', 'gris'],
     'no_disponible' => ['Sin rastro, por ahora', 'Por ahora no pudimos encontrarlo. Seguimos atentos al radar.', 'gris'],
     'cancelada'     => ['Cancelada',            'La búsqueda fue cancelada.', 'gris'],
 ];
