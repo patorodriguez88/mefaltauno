@@ -52,10 +52,10 @@ function notificar_pedido_nuevo(int $ped_id): void {
             . '<p style="background:#fffdea;border:2px solid #d9cc12;padding:12px 14px;border-radius:10px">'
             . '<b>Cuando transfieras, subí el comprobante en tu cuenta.</b> Entrá a <b>Mi cuenta → Mis pedidos → Pedido #' . $ped_id . '</b> '
             . 'y tocá <b>Subir comprobante</b> (sirve una foto, una captura de pantalla o el PDF del banco). '
-            . 'Apenas lo confirmamos, empezamos a preparar tu pedido.</p>';
+            . 'Apenas lo confirmamos, empezamos a preparar tu pedido. Tenés <b>' . PAGO_DIAS . ' días</b>: si no lo recibimos, el pedido se cancela.</p>';
     } elseif (mp_activo()) {
         $pago = '<p>Apenas Mercado Pago apruebe el pago, confirmamos el pedido y te avisamos. Si no llegaste a pagar, '
-            . 'podés hacerlo desde tu pedido con el botón <b>Pagar con Mercado Pago</b>.</p>';
+            . 'podés hacerlo desde tu pedido con el botón <b>Pagar con Mercado Pago</b>. Tenés <b>' . PAGO_DIAS . ' días</b>: si no se completa el pago, el pedido se cancela.</p>';
     } else {
         $pago = '<p>Te vamos a enviar el link de pago de Mercado Pago para confirmarlo.</p>';
     }
@@ -75,6 +75,54 @@ function notificar_comprobante(int $ped_id): void {
         '<p><b>' . e(nombre_cliente($p)) . '</b> (' . e($p['email']) . ') subió el comprobante de la transferencia del pedido <b>#' . $ped_id . '</b> por <b>'
         . precio((float)$p['total']) . '</b>.</p><p>Fijate que la plata haya entrado al banco y pasá el pedido a <b>Pago confirmado</b>.</p>'
         . mail_link("admin/pedido.php?id=$ped_id", 'Ver el pedido y el comprobante'));
+}
+
+/** Último aviso al cliente: si no sube el comprobante o no paga, el pedido se cancela (inc/pedidos.php). */
+function notificar_pago_por_vencer(int $ped_id): void {
+    $p = q("SELECT p.*, c.nombre, c.email FROM pedidos p JOIN clientes c ON c.id=p.cliente_id WHERE p.id=?", [$ped_id])->fetch();
+    if (!$p) return;
+    $hasta = '<b>' . date('d/m/Y H:i', pedido_pago_vence($p) ?? time() + PAGO_AVISO_HORAS * 3600) . '</b>';
+    if ($p['pago_metodo'] === 'mercadopago') {
+        mail_enviar($p['email'], "Falta el pago de tu pedido #$ped_id",
+            '<p>Hola ' . e($p['nombre']) . ',</p><p>Tu pedido <b>#' . $ped_id . '</b> por <b>' . precio((float)$p['total']) . '</b> todavía está sin pagar. '
+            . "Te lo guardamos hasta el $hasta: si para ese momento no se completó el pago, el pedido se cancela y los números vuelven a la venta.</p>"
+            . '<p>Podés pagarlo desde tu pedido con el botón <b>Pagar con Mercado Pago</b>.</p>'
+            . mail_link("pedido.php?id=$ped_id", 'Pagar mi pedido'));
+        return;
+    }
+    $filas = [['Monto', '<b>' . precio((float)$p['total']) . '</b>']];
+    foreach (datos_bancarios() as $b) $filas[] = [e($b['label']), '<b>' . e($b['valor']) . '</b>'];
+    mail_enviar($p['email'], "Falta el comprobante de tu pedido #$ped_id",
+        '<p>Hola ' . e($p['nombre']) . ',</p><p>Todavía no recibimos el comprobante de la transferencia de tu pedido <b>#' . $ped_id . '</b>. '
+        . "Te lo guardamos hasta el $hasta: si para ese momento no lo subiste, el pedido se cancela y los números vuelven a la venta.</p>"
+        . mail_tabla($filas)
+        . '<p><b>¿Ya transferiste?</b> Subí el comprobante desde tu pedido y listo: no se cancela.</p>'
+        . mail_link("pedido.php?id=$ped_id#comprobante", 'Subir el comprobante'));
+}
+
+/** Entró un pago de Mercado Pago de un pedido que ya estaba cancelado: lo tiene que resolver el operador. */
+function notificar_pago_de_cancelado(int $ped_id, string $operacion, float $monto): void {
+    $p = q("SELECT p.id, c.nombre, c.apellido, c.email FROM pedidos p JOIN clientes c ON c.id=p.cliente_id WHERE p.id=?", [$ped_id])->fetch();
+    if (!$p) return;
+    mail_enviar(MAIL_OPERADOR, "Atención: pagaron el pedido cancelado #$ped_id",
+        '<p><b>' . e(nombre_cliente($p)) . '</b> (' . e($p['email']) . ') pagó <b>' . precio($monto) . '</b> por Mercado Pago (operación ' . e($operacion) . ') '
+        . 'cuando el pedido <b>#' . $ped_id . '</b> ya estaba cancelado. El stock ya se había devuelto.</p>'
+        . '<p>Devolvele la plata desde Mercado Pago, o hablá con el cliente para armarle el pedido de nuevo.</p>'
+        . mail_link("admin/pedido.php?id=$ped_id", 'Ver el pedido'));
+}
+
+/** Un solo mail al operador con los pedidos que se cancelan mañana, por si la plata ya entró al banco. */
+function notificar_operador_por_vencer(array $ids): void {
+    $filas = [];
+    foreach (q("SELECT p.*, c.nombre, c.apellido FROM pedidos p JOIN clientes c ON c.id=p.cliente_id WHERE p.id IN (" . implode(',', array_map('intval', $ids)) . ") ORDER BY p.id") as $p) {
+        $filas[] = ['<b>#' . (int)$p['id'] . '</b> · ' . e(nombre_cliente($p)), precio((float)$p['total']), 'se cancela el ' . e(date('d/m H:i', pedido_pago_vence($p) ?? time()))];
+    }
+    if (!$filas) return;
+    $n = count($filas);
+    mail_enviar(MAIL_OPERADOR, $n === 1 ? '1 pedido por transferencia se cancela mañana' : "$n pedidos por transferencia se cancelan mañana",
+        '<p>Siguen sin comprobante. <b>Fijate si la plata ya entró al banco:</b> si está, pasá el pedido a <b>Pago confirmado</b>. '
+        . 'Si querés esperar al cliente, entrá al pedido y tocá <b>No cancelarlo solo</b>.</p>' . mail_tabla($filas)
+        . mail_link('admin/pedidos.php?estado=pendiente', 'Ver los pedidos por cobrar'));
 }
 
 // El kiosco del pedido, con los datos que tenga hoy en Puntos de retiro (si se borró, lo que quedó en el pedido).

@@ -15,6 +15,10 @@ if (PHP_SAPI !== 'cli') {
 try {
     $r = wepoint_sincronizar_stock();
     echo date('Y-m-d H:i:s') . " STOCK OK · actualizados {$r['actualizados']} · sin coincidencia " . count($r['no_encontrados']) . " · sin SKU {$r['sin_sku']} · por publicar {$r['nuevos']}\n";
+    // Pedidos sin pagar: antes de repartir, así lo que se libera pasa a quien lo espera
+    $sp = pedidos_impagos();
+    if ($sp['avisados'] || $sp['cancelados'] || $sp['errores']) echo date('Y-m-d H:i:s') . " SIN PAGAR · avisados {$sp['avisados']} · cancelados {$sp['cancelados']}"
+        . ($sp['errores'] ? ' · errores: ' . implode(' | ', $sp['errores']) : '') . "\n";
     $v = reservas_vencer();
     $a = reservas_asignar();
     echo date('Y-m-d H:i:s') . " RESERVAS · vencidas $v · nuevas $a\n";

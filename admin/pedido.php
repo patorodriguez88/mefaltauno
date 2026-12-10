@@ -43,6 +43,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['accion'] ?? '') === 'compr
     redirect('admin/pedido.php?id=' . $id);
 }
 
+// Pedido sin pagar: que no se cancele solo (o que vuelva a cancelarse)
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['accion'] ?? '') === 'vencimiento') {
+    csrf_exigir();
+    $no = !empty($_POST['sin_vencimiento']);
+    // Al reactivarlo se borra el aviso: el cliente vuelve a tener un aviso y un día antes de que se cancele
+    q("UPDATE pedidos SET sin_vencimiento=?, pago_aviso_at=IF(?, pago_aviso_at, NULL) WHERE id=? AND estado='pendiente'", [(int)$no, (int)$no, $id]);
+    flash('ok', $no ? 'Este pedido no se cancela solo: queda esperando hasta que lo confirmes o lo canceles.' : 'El pedido vuelve a cancelarse solo si no llega el pago. Antes le avisamos al cliente.');
+    redirect('admin/pedido.php?id=' . $id);
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['accion'] ?? '') === 'caddy') {
     csrf_exigir();
     try {
@@ -185,6 +195,14 @@ admin_header('Pedido #' . $id, 'pedidos');
                         <input type="file" name="comprobante" accept="image/*,application/pdf" required hidden
                                onchange="if (this.files.length) { this.previousElementSibling.textContent = 'Subiendo…'; this.form.submit(); }"></label>
                     <span class="muted small">Si el cliente te lo mandó por WhatsApp o mail. Foto, captura o PDF.</span>
+                </form>
+            <?php endif; ?>
+            <?php $vence = pedido_pago_vence($p); if ($vence || ($p['sin_vencimiento'] && $p['estado'] === 'pendiente' && !$p['comprobante'])): ?>
+                <form method="post" class="small" style="margin-top:10px">
+                    <?= csrf_field() ?><input type="hidden" name="accion" value="vencimiento"><input type="hidden" name="sin_vencimiento" value="<?= $vence ? '1' : '' ?>">
+                    <?php if ($vence): ?><?= $p['pago_metodo'] === 'transferencia' ? 'Sin comprobante' : 'Sin pagar' ?>, <b>se cancela solo el <?= date('d/m/Y H:i', $vence) ?></b><?= $p['pago_aviso_at'] ? ' (avisado el ' . e(fecha($p['pago_aviso_at'])) . ')' : '' ?>.
+                    <?php else: ?>No se cancela solo: espera el pago sin plazo.<?php endif; ?>
+                    <button class="btn-texto" type="submit"><?= $vence ? 'No cancelarlo solo' : 'Volver a ponerle plazo' ?></button>
                 </form>
             <?php endif; ?>
         </div>

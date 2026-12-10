@@ -190,7 +190,7 @@ require __DIR__ . '/inc/header.php';
                         <label class="opcion"><input type="radio" name="pago_metodo" value="mercadopago" <?= $d['pago_metodo'] === 'mercadopago' ? 'checked' : '' ?>>
                             <div><strong>Mercado Pago</strong><span><?= mp_activo() ? 'Tarjeta, débito o dinero en cuenta. Al confirmar, pagás con Mercado Pago.' : 'Tarjeta, débito o dinero en cuenta. Te enviamos el link de pago.' ?></span></div></label>
                         <label class="opcion"><input type="radio" name="pago_metodo" value="transferencia" <?= $d['pago_metodo'] === 'transferencia' ? 'checked' : '' ?>>
-                            <div style="flex:1"><strong>Transferencia bancaria</strong><span>Transferís desde tu banco o billetera virtual. Te dejamos los datos acá y en el mail.</span>
+                            <div style="flex:1"><strong>Transferencia bancaria</strong><span>Transferís desde tu banco o billetera virtual. Te dejamos los datos acá y en el mail. Tenés <?= PAGO_DIAS ?> días para subir el comprobante.</span>
                                 <div class="opcion-extra"><?= html_datos_bancarios($c['total']) ?></div></div></label>
                     </div>
                     <label class="campo" style="margin-top:16px">Notas para nosotros <small>(opcional)</small><textarea name="notas"><?= e($d['notas']) ?></textarea></label>

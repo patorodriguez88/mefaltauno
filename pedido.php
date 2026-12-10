@@ -117,6 +117,7 @@ require __DIR__ . '/inc/header.php';
                         <p class="small" style="margin:0 0 12px"><?= str_starts_with((string)$p['mp_estado'], 'in_process') || str_starts_with((string)$p['mp_estado'], 'pending')
                             ? 'Tu pago está en proceso en Mercado Pago. Apenas se apruebe, confirmamos el pedido.'
                             : 'Pagá con tarjeta, débito o dinero en cuenta. Apenas se aprueba, empezamos a preparar tu pedido.' ?></p>
+                        <?php if ($vence = pedido_pago_vence($p)): ?><p class="small" style="margin:0 0 12px">Tenés tiempo hasta el <b><?= date('d/m/Y H:i', $vence) ?></b>. Si no se completa el pago, el pedido se cancela y los números vuelven a la venta.</p><?php endif; ?>
                         <?php if ($modal_pago): ?>
                             <button class="btn btn-primario btn-bloque" type="button" data-abrir-pago>Pagar con Mercado Pago</button>
                         <?php else: ?>
@@ -141,6 +142,7 @@ require __DIR__ . '/inc/header.php';
                                 <p class="small muted" style="margin:0 0 10px">Apenas confirmemos la transferencia, empezamos a preparar tu pedido. ¿Subiste el que no era? Cambialo:</p>
                             <?php else: ?>
                                 <p class="small" style="margin:14px 0 10px"><b>Cuando transfieras, subí el comprobante acá.</b> Sirve una foto, una captura de pantalla o el PDF del banco. Apenas lo confirmamos, empezamos a preparar tu pedido.</p>
+                                <?php if ($vence = pedido_pago_vence($p)): ?><p class="small" style="margin:0 0 10px">Tenés tiempo hasta el <b><?= date('d/m/Y H:i', $vence) ?></b>. Si no lo recibimos, el pedido se cancela y los números vuelven a la venta.</p><?php endif; ?>
                             <?php endif; ?>
                             <label class="btn <?= $p['comprobante'] ? 'btn-linea btn-chico' : 'btn-teal btn-bloque' ?>">
                                 <span><?= $p['comprobante'] ? 'Cambiar comprobante' : '📎 Subir comprobante' ?></span>

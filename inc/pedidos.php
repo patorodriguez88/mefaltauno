@@ -51,6 +51,83 @@ function pedido_cambiar_estado(int $id, string $nuevo, ?string $nota, bool $avis
     }
 }
 
+// ─── Pedidos sin pagar ──────────────────────────────────────────────────────
+// Un pedido sin pagar retiene unidades que otro puede estar esperando. El día anterior al plazo se avisa, y si no
+// llega el comprobante (transferencia) o el pago (Mercado Pago) se cancela y el stock vuelve. Lo corre el cron de WePoint.
+// - Nunca se cancela sin haber avisado PAGO_AVISO_HORAS antes: a los pedidos viejos primero les llega el aviso.
+// - Con Mercado Pago, antes de avisar o cancelar se consulta el pago en su API: si está en proceso no se toca, y si
+//   Mercado Pago no responde se deja para la próxima pasada.
+
+const PAGO_DIAS = 3;
+const PAGO_AVISO_HORAS = 24;
+
+// SQL (tabla pedidos, sin alias): esperan el pago y se cancelan solos. Un pago aprobado que no confirmó el pedido
+// (otro monto) lo revisa el operador a mano: ese no se cancela.
+const SQL_PAGO_PENDIENTE = "(estado='pendiente' AND sin_vencimiento=0 AND ((pago_metodo='transferencia' AND comprobante IS NULL)
+    OR (pago_metodo='mercadopago' AND COALESCE(mp_estado,'') NOT LIKE 'approved%')))";
+
+/** Hasta cuándo puede pagar (timestamp), o null si el pedido no se cancela solo. */
+function pedido_pago_vence(array $p): ?int {
+    if ($p['estado'] !== 'pendiente' || $p['sin_vencimiento']) return null;
+    if ($p['pago_metodo'] === 'transferencia') {
+        if ($p['comprobante']) return null;
+    } elseif (!mp_activo() || preg_match('/^(approved|pending|in_process|authorized)/', (string)$p['mp_estado'])) {
+        return null;
+    }
+    $aviso = $p['pago_aviso_at'] ? strtotime($p['pago_aviso_at']) : time();
+    return max(strtotime($p['created_at']) + PAGO_DIAS * 86400, $aviso + PAGO_AVISO_HORAS * 3600);
+}
+
+/** Avisa a los que están por vencer y cancela los vencidos. */
+function pedidos_impagos(): array {
+    require_once __DIR__ . '/notificaciones.php';
+    $res = ['avisados' => 0, 'cancelados' => 0, 'errores' => []];
+    $impago = SQL_PAGO_PENDIENTE . (mp_activo() ? '' : " AND pago_metodo='transferencia'");
+    $vencido = "$impago AND created_at <= NOW() - INTERVAL " . PAGO_DIAS . ' DAY AND pago_aviso_at <= NOW() - INTERVAL ' . PAGO_AVISO_HORAS . ' HOUR';
+    $por_vencer = "$impago AND pago_aviso_at IS NULL AND created_at <= NOW() - INTERVAL " . (PAGO_DIAS * 24 - PAGO_AVISO_HORAS) . ' HOUR';
+    $fallas_mp = 0;   // si Mercado Pago no responde, no se insiste pedido por pedido
+
+    foreach (q("SELECT id, pago_metodo FROM pedidos WHERE $vencido ORDER BY id LIMIT 50")->fetchAll() as $p) {
+        $id = (int)$p['id'];
+        $mp = $p['pago_metodo'] === 'mercadopago';
+        if ($mp && $fallas_mp >= 2) continue;
+        try {
+            if ($mp && (mp_pago_en_curso($id) || !mp_cerrar_link($id))) continue;
+            // Se vuelve a mirar justo antes: puede haber subido el comprobante o pagado recién
+            if (!q("SELECT 1 FROM pedidos WHERE id=? AND $vencido", [$id])->fetchColumn()) continue;
+            pedido_cambiar_estado($id, 'cancelado', 'Pasaron ' . PAGO_DIAS . ' días y ' . ($mp
+                ? 'no se completó el pago con Mercado Pago. '
+                : 'no recibimos el comprobante de la transferencia. Si ya transferiste, respondé este mail con el comprobante y lo resolvemos. ')
+                . 'Si todavía querés los números, podés hacer el pedido de nuevo.', true, 'Cancelación automática');
+            $res['cancelados']++;
+        } catch (Throwable $e) {
+            if (db()->inTransaction()) db()->rollBack();
+            if ($mp) $fallas_mp++;
+            $res['errores'][] = "#$id: " . $e->getMessage();
+        }
+    }
+
+    $transferencias = [];
+    foreach (q("SELECT id, pago_metodo FROM pedidos WHERE $por_vencer ORDER BY id LIMIT 50")->fetchAll() as $p) {
+        $id = (int)$p['id'];
+        $mp = $p['pago_metodo'] === 'mercadopago';
+        if ($mp && $fallas_mp >= 2) continue;
+        try {
+            if ($mp && mp_pago_en_curso($id)) continue;
+            // Se marca primero: si dos pasadas se cruzan, el aviso sale una sola vez
+            if (!q("UPDATE pedidos SET pago_aviso_at=NOW() WHERE id=? AND $por_vencer", [$id])->rowCount()) continue;
+            notificar_pago_por_vencer($id);
+            $res['avisados']++;
+            if (!$mp) $transferencias[] = $id;
+        } catch (Throwable $e) {
+            if ($mp) $fallas_mp++;
+            $res['errores'][] = "#$id: " . $e->getMessage();
+        }
+    }
+    if ($transferencias) notificar_operador_por_vencer($transferencias);   // por si la plata ya está en el banco
+    return $res;
+}
+
 // Borra un pedido de prueba (solo maestros, admin/pedido.php). Si no estaba cancelado, antes lo cancela sin avisar
 // para devolver el stock y el uso del cupón. Las reservas y arrepentimientos que lo nombraban quedan sin pedido.
 function pedido_borrar(int $id, string $usuario): void {

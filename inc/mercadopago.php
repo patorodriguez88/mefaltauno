@@ -98,6 +98,16 @@ function mp_procesar_pago(string $pago_id): ?string {
 
     if ($estado !== 'approved') return $estado;
 
+    // Pagó un pedido que ya estaba cancelado: no se reabre (el stock ya volvió), se le avisa al operador una vez
+    if ($p['estado'] === 'cancelado') {
+        if (q("UPDATE pedidos SET mp_aprobado_at=NOW() WHERE id=? AND mp_aprobado_at IS NULL", [$pedido_id])->rowCount()) {
+            registrar_historial('pedido', $pedido_id, 'cancelado', "Mercado Pago aprobó la operación {$pago['id']} con el pedido ya cancelado. Nos comunicamos para resolverlo.", 'Mercado Pago');
+            require_once __DIR__ . '/notificaciones.php';
+            notificar_pago_de_cancelado($pedido_id, (string)$pago['id'], (float)($pago['transaction_amount'] ?? 0));
+        }
+        return $estado;
+    }
+
     $monto_ok = abs((float)($pago['transaction_amount'] ?? 0) - (float)$p['total']) < 0.01 && ($pago['currency_id'] ?? '') === 'ARS';
     if (!$monto_ok) {
         registrar_historial('pedido', $pedido_id, $p['estado'], "Mercado Pago aprobó la operación {$pago['id']} por " . precio((float)($pago['transaction_amount'] ?? 0))
@@ -123,6 +133,7 @@ function mp_procesar_pago(string $pago_id): ?string {
 function mp_cobrar_en_modal(int $pedido_id, array $form, string $email_cliente): array {
     $p = q("SELECT id, estado, total FROM pedidos WHERE id=?", [$pedido_id])->fetch();
     if (!$p) throw new Exception('Pedido no encontrado.');
+    if ($p['estado'] === 'cancelado') return ['estado' => 'rejected', 'pago_id' => null, 'mensaje' => 'Este pedido se canceló porque venció el plazo para pagarlo. Podés hacerlo de nuevo.'];
     if ($p['estado'] !== 'pendiente') return ['estado' => 'approved', 'pago_id' => null, 'mensaje' => 'Este pedido ya está pago.'];
     if (empty($form['token']) || empty($form['payment_method_id'])) throw new Exception('Faltan los datos de la tarjeta.');
 
@@ -183,6 +194,35 @@ function mp_mensaje_estado(string $estado, string $detalle): string {
         'cc_rejected_high_risk'                => 'Mercado Pago rechazó el pago por seguridad: probá con otro medio.',
         'cc_rejected_3ds_challenge'            => 'No se pudo validar el pago con tu banco: probá de nuevo.',
     ][$detalle] ?? 'El pago fue rechazado: probá con otra tarjeta u otro medio de pago.';
+}
+
+/**
+ * ¿El pedido tiene un pago aprobado o en proceso? Se pregunta en la API y, de paso, queda anotado (y si está
+ * aprobado, el pedido se confirma). Si Mercado Pago no responde, lanza la excepción.
+ */
+function mp_pago_en_curso(int $pedido_id): bool {
+    $pagos = mp_api('GET', 'v1/payments/search?sort=date_created&criteria=desc&external_reference=' . $pedido_id)['results'] ?? null;
+    if (!is_array($pagos)) throw new Exception('Mercado Pago no devolvió los pagos del pedido.');
+    foreach (['approved', 'in_process', 'pending', 'authorized'] as $estado) {   // el aprobado primero, si hubo varios intentos
+        foreach ($pagos as $pago) {
+            if (($pago['status'] ?? '') !== $estado) continue;
+            $ahora = mp_procesar_pago((string)$pago['id']);   // el buscador puede venir atrasado: vale el pago en sí
+            if (in_array($ahora, ['approved', 'in_process', 'pending', 'authorized'], true)) return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * Desactiva el link de pago antes de cancelar el pedido, para que nadie pague un pedido cancelado. Devuelve false si
+ * justo entró un pago: en ese caso no hay que cancelar (y el próximo "Pagar" arma un link nuevo).
+ */
+function mp_cerrar_link(int $pedido_id): bool {
+    $pref = (string)q("SELECT mp_preferencia_id FROM pedidos WHERE id=?", [$pedido_id])->fetchColumn();
+    if ($pref === '') return true;
+    mp_api('PUT', 'checkout/preferences/' . rawurlencode($pref), ['expires' => true, 'expiration_date_to' => date('Y-m-d\TH:i:s.000P')]);
+    q("UPDATE pedidos SET mp_preferencia_id=NULL, mp_init_point=NULL, mp_monto=NULL WHERE id=?", [$pedido_id]);
+    return !mp_pago_en_curso($pedido_id);
 }
 
 /** Respaldo por si un aviso no llegó: busca el pago de los pedidos de Mercado Pago que siguen pendientes. */

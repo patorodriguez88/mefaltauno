@@ -736,6 +736,12 @@ function schema_pasos(): array {
                 AND NOT EXISTS (SELECT 1 FROM solicitud_items si LEFT JOIN reservas r ON r.solicitud_item_id=si.id
                                 WHERE si.solicitud_id=s.id AND (r.id IS NULL OR r.estado IN ('activa','usada')))",
         ],
+
+        // Transferencias sin comprobante (inc/pedidos.php): cuándo se le avisó que se cancela, y si el operador pidió
+        // que ese pedido no se cancele solo.
+        46 => [
+            "ALTER TABLE pedidos ADD COLUMN pago_aviso_at DATETIME NULL, ADD COLUMN sin_vencimiento TINYINT(1) NOT NULL DEFAULT 0",
+        ],
     ];
 }
 
