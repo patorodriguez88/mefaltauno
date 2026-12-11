@@ -12,6 +12,20 @@ function pedido_cambiar_estado(int $id, string $nuevo, ?string $nota, bool $avis
     if ($viejo === $nuevo && !$nota) { $db->rollBack(); return; }
     if ($viejo === 'cancelado' && $nuevo !== 'cancelado') throw new Exception('Un pedido cancelado no se puede reabrir: el stock ya se devolvió.');
 
+    // Ya está en WePoint: primero se cancela allá. Si WePoint no puede (ya salió del depósito) o no responde, el
+    // pedido no se cancela: si no, el depósito lo despacha igual y el stock de la web quedaría mal.
+    $wp_msg = '';
+    if ($nuevo === 'cancelado' && $viejo !== 'cancelado' && $p['wepoint_orden_id']) {
+        try {
+            $wp_msg = wepoint_cancelar_orden($id, (string)$nota);
+        } catch (Exception $e) {
+            $db->rollBack();
+            throw new Exception('No se canceló: WePoint no pudo cancelar la orden (ref MFU-' . $id . '). ' . $e->getMessage()
+                . ' Si ya salió del depósito, el pedido va camino al kiosco.');
+        }
+        q("UPDATE pedidos SET wepoint_estado='Cancelada' WHERE id=?", [$id]);
+    }
+
     $lineas = q("SELECT item_id, cantidad, fisico FROM pedido_items WHERE pedido_id=? AND item_id IS NOT NULL", [$id])->fetchAll();
     if ($nuevo === 'cancelado' && $viejo !== 'cancelado') {
         // Vuelve al stock del depósito solo lo físico; lo de encargue nunca salió de ahí
@@ -26,6 +40,7 @@ function pedido_cambiar_estado(int $id, string $nuevo, ?string $nota, bool $avis
     }
     q("UPDATE pedidos SET estado=? WHERE id=?", [$nuevo, $id]);
     registrar_historial('pedido', $id, $nuevo, $nota, $usuario);
+    if ($wp_msg !== '') registrar_historial('pedido', $id, $nuevo, 'WePoint: ' . $wp_msg, 'WePoint');
     $db->commit();
     // Pago confirmado → WePoint recibe la orden de venta para preparar el pedido.
     // Si tiene unidades por encargue que todavía no llegaron al depósito, la manda el operador cuando lleguen.
@@ -45,6 +60,8 @@ function pedido_cambiar_estado(int $id, string $nuevo, ?string $nota, bool $avis
             else error_log("[wepoint] pedido #$id confirmado por Mercado Pago sin orden: " . $e->getMessage());
         }
     }
+    // La orden de WePoint se canceló arriba: si ya estaba armada, WePoint lo dice (costo de picking y orden de ingreso)
+    if ($wp_msg !== '' && $al_operador) flash('info', 'WePoint: ' . $wp_msg);
     if ($avisar) {
         require_once dirname(__DIR__) . '/inc/notificaciones.php';
         notificar_cambio_estado('pedido', $id, $nuevo, $nota);
