@@ -19,7 +19,7 @@ $MENU = [
     ['faltantes', 'Me faltan', 'Los números que los clientes nos pidieron conseguir (“Conseguímelo”).', [
         'Cada pedido de búsqueda arranca en <i>Misión recibida</i>. Pasalo a <i>En búsqueda</i> cuando salgas a buscarlo, y respondé al cliente desde ahí.',
         'Si el número aparece en stock, el sistema se lo <b>reserva solo por ' . RESERVA_HORAS . ' h</b> y le avisa. También podés reservar a mano, extender o liberar desde el pedido.',
-        'En <b>Por número</b> (o “Ver la fila”) ves quién espera cada número y en qué orden. <b>☆ Dar prioridad</b> pone a alguien primero, aunque todavía no haya stock. <b>Asignar</b> le da una unidad en el momento: si la tenía reservada otro cliente, se la pasa; a ese cliente le avisamos por mail y vuelve a su lugar en la fila.',
+        'En <b>Por número</b> (o “Ver la fila”) ves quién espera cada número y en qué orden. <b>☆ Dar prioridad</b> pone a alguien primero, aunque todavía no haya stock. <b>Asignar</b> le da una unidad en el momento: si la tenía reservada otro cliente, se la pasa; a ese cliente le avisamos por mail y vuelve a su lugar en la fila. <b>Agregar cliente</b> suma a la fila a quien lo pidió por WhatsApp o teléfono (tiene que tener cuenta).',
         'Los que dicen <span class="badge badge-azul">Por salir</span> son números que todavía no salieron: no hay que buscarlos, se reservan solos cuando llegan.',
     ]],
     ['colecciones', 'Productos y stock', 'Las colecciones, sus números, precios y stock.', [

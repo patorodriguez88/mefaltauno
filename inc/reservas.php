@@ -139,6 +139,53 @@ function fila_vencidos(int $item_id): array {
     return array_values($out);
 }
 
+/**
+ * Por qué no se puede sumar a un cliente a la fila de un número (ya está, ya lo tiene reservado, lo compró o lo marcó
+ * como "Lo tengo"), o null si se puede. $fila: la de fila_item(), para no pedirla por cada cliente.
+ */
+function fila_motivo_no(int $item_id, int $cliente_id, array $fila): ?string {
+    foreach ($fila as $n => $f) if ((int)$f['cliente_id'] === $cliente_id) return 'Ya está en la fila, en el lugar ' . ($n + 1) . '.';
+    if ($r = reserva_de($item_id, $cliente_id)) return 'Ya lo tiene reservado hasta el ' . fecha($r['vence_at']) . '.';
+    $ped = q("SELECT p.id FROM pedido_items pi JOIN pedidos p ON p.id=pi.pedido_id WHERE pi.item_id=? AND p.cliente_id=? AND p.estado<>'cancelado' ORDER BY p.id DESC LIMIT 1",
+             [$item_id, $cliente_id])->fetchColumn();
+    if ($ped) return "Ya lo tiene en el pedido #$ped.";
+    if (q("SELECT 1 FROM cliente_items WHERE item_id=? AND cliente_id=?", [$item_id, $cliente_id])->fetchColumn()) return 'Lo marcó como “Lo tengo” en su colección. Si lo necesita, que lo destilde.';
+    return null;
+}
+
+/** Clientes por nombre, mail o teléfono: tienen que aparecer todas las palabras ("alejandro torres"). */
+function clientes_buscar(string $texto, int $max = 20): array {
+    $palabras = preg_split('/\s+/', trim($texto), -1, PREG_SPLIT_NO_EMPTY);
+    if (!$palabras) return [];
+    $donde = implode(' AND ', array_fill(0, count($palabras), "CONCAT_WS(' ', nombre, apellido, email, telefono) LIKE ?"));
+    return q("SELECT id, nombre, apellido, email, telefono FROM clientes WHERE $donde ORDER BY nombre, apellido LIMIT $max",
+             array_map(fn($p) => '%' . addcslashes($p, '%_\\') . '%', $palabras))->fetchAll();
+}
+
+/**
+ * El operador suma a un cliente a la fila (lo pidió por WhatsApp o teléfono). Queda como una búsqueda suya, la ve en
+ * su cuenta, y entra último salvo que vaya con ⭐. No se le manda mail: el primero que recibe es el de la reserva.
+ */
+function fila_agregar(int $item_id, int $cliente_id, bool $prioridad, string $usuario): void {
+    $it = q("SELECT i.titulo FROM items i WHERE i.id=?", [$item_id])->fetch();
+    if (!$it) throw new Exception('Ese número ya no existe.');
+    if (!q("SELECT 1 FROM clientes WHERE id=?", [$cliente_id])->fetchColumn()) throw new Exception('Ese cliente ya no existe.');
+    if ($motivo = fila_motivo_no($item_id, $cliente_id, fila_item($item_id))) throw new Exception($motivo);
+    $db = db();
+    $db->beginTransaction();
+    try {
+        q("INSERT INTO solicitudes (cliente_id, estado) VALUES (?, 'buscando')", [$cliente_id]);
+        $sol = (int)$db->lastInsertId();
+        q("INSERT INTO solicitud_items (solicitud_id, item_id, descripcion) VALUES (?,?,?)", [$sol, $item_id, mb_substr(item_nombre($item_id) . ' — ' . $it['titulo'], 0, 255)]);
+        registrar_historial('solicitud', $sol, 'buscando', 'Lo agregó un operador a la fila de ' . item_nombre($item_id) . '.', $usuario);
+        if ($prioridad) fila_prioridad($item_id, $cliente_id, true, $usuario);
+        $db->commit();
+    } catch (Throwable $e) {
+        $db->rollBack();
+        throw $e;
+    }
+}
+
 /** Marca o saca la ⭐ de un cliente para un número. Vale aunque todavía no haya stock. */
 function fila_prioridad(int $item_id, int $cliente_id, bool $si, string $usuario): void {
     $f = array_values(array_filter(fila_item($item_id), fn($f) => (int)$f['cliente_id'] === $cliente_id))[0] ?? null;

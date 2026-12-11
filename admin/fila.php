@@ -18,6 +18,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $de = (string)($_POST['de'] ?? '');
             fila_asignar($item_id, $cid, $de, nombre_cliente($admin));
             flash('ok', 'Asignado por ' . RESERVA_HORAS . ' horas y avisado por mail.' . (ctype_digit($de) ? ' Al que la tenía le avisamos y volvió a la fila.' : ''));
+        } elseif (($_POST['accion'] ?? '') === 'agregar') {
+            $con = !empty($_POST['prioridad']);
+            fila_agregar($item_id, $cid, $con, nombre_cliente($admin));
+            $quien = nombre_cliente(q("SELECT nombre, apellido FROM clientes WHERE id=?", [$cid])->fetch());
+            reservas_asignar();   // si había una unidad libre, se reparte ahora y no en la próxima pasada del cron
+            flash('ok', reserva_de($item_id, $cid) ? "$quien quedó en la fila y, como había una unidad libre, ya la tiene reservada. Le avisamos por mail."
+                : "$quien quedó en la fila" . ($con ? ' con prioridad ⭐.' : '.') . ' Cuando le toque una unidad, se le reserva y le llega el mail.');
         } elseif (($_POST['accion'] ?? '') === 'destrabar') {
             $ids = busquedas_trabadas();
             busquedas_destrabar($ids);
@@ -94,6 +101,8 @@ $reservas = q("SELECT r.*, c.nombre, c.apellido, c.email, si.solicitud_id FROM r
 $fila = fila_item($item_id);
 $vencidos = fila_vencidos($item_id);
 $libres = reservas_libres($it);
+$buscar = trim(mb_substr((string)($_GET['cliente'] ?? ''), 0, 80));
+$encontrados = clientes_buscar($buscar);
 $encargue = disponible_encargue($it, null);
 $hist = q("SELECT r.*, c.nombre, c.apellido, a.nombre AS de_nombre, a.apellido AS de_apellido FROM reservas r JOIN clientes c ON c.id=r.cliente_id
            LEFT JOIN reservas v ON v.id=r.viene_de LEFT JOIN clientes a ON a.id=v.cliente_id
@@ -174,6 +183,37 @@ admin_header('Fila de ' . $nombre, 'faltantes');
         <?php endforeach; ?>
         <?php if (!$fila): ?><tr><td colspan="6" class="muted">Nadie más lo está esperando.</td></tr><?php endif; ?>
     </table>
+</div>
+
+<div class="card" id="agregar" style="margin-top:16px">
+    <h3>Agregar cliente</h3>
+    <p class="muted small">Para quien lo pidió por WhatsApp o teléfono. Tiene que tener cuenta en la tienda.</p>
+    <form method="get" action="#agregar" class="fila-buscar">
+        <input type="hidden" name="item" value="<?= $item_id ?>">
+        <input type="search" name="cliente" value="<?= e($buscar) ?>" placeholder="Nombre, mail o teléfono" aria-label="Buscar cliente" required>
+        <button class="btn btn-linea btn-chico" type="submit">Buscar</button>
+    </form>
+    <?php if ($buscar !== '' && !$encontrados): ?>
+        <p class="small" style="margin:12px 0 0"><b>No hay ningún cliente con “<?= e($buscar) ?>”.</b> Probá solo con el apellido o con el mail. Si no tiene cuenta, que se registre en la tienda y después lo agregás.</p>
+    <?php elseif ($encontrados): ?>
+        <table class="tabla tabla-fila" style="margin-top:12px">
+            <?php foreach ($encontrados as $c): $no = fila_motivo_no($item_id, (int)$c['id'], $fila); ?>
+                <tr>
+                    <td><b><?= e(nombre_cliente($c)) ?></b><div class="muted small"><?= e($c['email']) ?><?= $c['telefono'] ? ' · ' . e($c['telefono']) : '' ?></div></td>
+                    <td>
+                        <?php if ($no): ?><span class="small muted"><?= e($no) ?></span>
+                        <?php else: ?>
+                            <form method="post" class="fila-asignar" action="<?= url('admin/fila.php?item=' . $item_id) ?>"><?= csrf_field() ?><input type="hidden" name="accion" value="agregar"><input type="hidden" name="cliente_id" value="<?= (int)$c['id'] ?>">
+                                <button class="btn btn-teal btn-chico" type="submit" name="prioridad" value="1">⭐ Agregar con prioridad</button>
+                                <button class="btn btn-linea btn-chico" type="submit">Agregar al final</button>
+                            </form>
+                        <?php endif; ?>
+                    </td>
+                </tr>
+            <?php endforeach; ?>
+        </table>
+        <?php if (count($encontrados) === 20): ?><p class="muted small">Se muestran los primeros 20: escribí algo más para achicar la lista.</p><?php endif; ?>
+    <?php endif; ?>
 </div>
 
 <?php if ($vencidos): ?>

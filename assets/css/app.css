@@ -332,7 +332,9 @@ body.con-barra .toast { bottom: 100px; }
 @media (max-width: 560px) { .reserva-box { padding-left: 0; } }
 .fila-stock { display: flex; gap: 6px; flex-wrap: wrap; }
 .tabla-fila form { margin: 0; }
-.fila-asignar { display: flex; gap: 6px; align-items: center; }
+.fila-buscar { display: flex; gap: 8px; flex-wrap: wrap; max-width: 460px; }
+.fila-buscar input { flex: 1; min-width: 180px; width: auto; }
+.fila-asignar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .fila-asignar select { padding: 6px 8px; font-size: .88rem; width: auto; max-width: 280px; }
 .linea img, .linea .foto-vacia { width: 72px; height: 72px; flex: none; border-radius: var(--radius-sm); object-fit: cover; background: var(--teal-50); }
 .foto-vacia { display: inline-grid; place-items: center; font-size: 1.6rem; color: var(--muted); background: var(--teal-50); }
