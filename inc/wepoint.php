@@ -388,6 +388,21 @@ function wepoint_sugerir(array $nv, array $cols): array {
 }
 
 // Crea la orden de venta en WePoint para un pedido confirmado. Guarda el id o el error en el pedido.
+// Cancela la orden de venta en WePoint mientras siga en el depósito (no entregada al transportista). Si ya estaba
+// armada, WePoint la cancela igual: eso genera costo de picking y empaquetado y la mercadería vuelve a su stock con
+// una orden de ingreso. Si el envío ya estaba creado en Caddy, WePoint lo anula. Devuelve el mensaje de WePoint.
+// Tira Exception si WePoint no la cancela (ya salió del depósito) o no responde: el pedido no se cancela.
+function wepoint_cancelar_orden(int $pedido_id, string $motivo = ''): string {
+    $p = q("SELECT wepoint_orden_id, wepoint_estado FROM pedidos WHERE id=?", [$pedido_id])->fetch();
+    if (!$p || !$p['wepoint_orden_id']) return '';
+    if (strcasecmp((string)$p['wepoint_estado'], 'Cancelada') === 0) return 'La orden ya estaba cancelada en WePoint.';
+    $r = wepoint_api('POST', 'v2/egresos/productos/' . rawurlencode($p['wepoint_orden_id']) . '/cancelar', [
+        'confirmar_armada' => true,
+        'motivo'           => mb_substr(trim($motivo) !== '' ? trim($motivo) : "Pedido MFU-$pedido_id cancelado en la web", 0, 255),
+    ]);
+    return (string)($r['message'] ?? 'Orden cancelada en WePoint.');
+}
+
 function wepoint_crear_orden(int $pedido_id): string {
     $p = q("SELECT p.*, c.nombre, c.apellido, c.email, pr.cp AS punto_cp, pr.provincia AS punto_provincia
             FROM pedidos p JOIN clientes c ON c.id=p.cliente_id LEFT JOIN puntos_retiro pr ON pr.id=p.punto_id WHERE p.id=?", [$pedido_id])->fetch();
@@ -451,6 +466,7 @@ function wepoint_crear_orden(int $pedido_id): string {
 
 function wepoint_estado_web(array $ov): ?string {
     $e = mb_strtolower(trim((string)($ov['estado'] ?? '')));
+    if ($e === 'cancelada') return null;   // la trata wepoint_sincronizar_pedidos: no es "preparando"
     if (in_array($e, ['completada', 'entregada', 'entregado', 'cerrada'], true)
         || strpos($e, 'transportista') !== false || preg_match('/enviad|despachad|camino|transito|tránsito/u', $e)) return 'en_camino';
     if ($e !== 'emitida' || !empty($ov['picking_existe'])) return 'preparando';
@@ -496,6 +512,23 @@ function wepoint_sincronizar_pedidos(): array {
             if ($seg !== '' && !$p['caddy_seguimiento']) {
                 q("UPDATE pedidos SET caddy_seguimiento=? WHERE id=?", [$seg, $p['id']]);
                 registrar_historial('pedido', (int)$p['id'], $p['estado'], 'Envío de Caddy creado por WePoint: ' . $seg, 'WePoint');
+            }
+
+            // Cancelada en WePoint (la canceló el depósito): no se despacha. El pedido no se cancela solo (el cliente
+            // pagó y hay que avisarle): queda en el historial y le llega un mail al operador para que decida.
+            if (strcasecmp($estado_wp, 'Cancelada') === 0) {
+                if (strcasecmp((string)$p['wepoint_estado'], 'Cancelada') !== 0) {
+                    q("UPDATE pedidos SET wepoint_estado=? WHERE id=?", [$estado_wp, $p['id']]);
+                    $oi = $ov['orden_ingreso_cancelacion']['nro_orden_compra'] ?? null;
+                    $txt = 'WePoint canceló la orden de venta: el depósito no la va a despachar.'
+                        . ($oi ? " Ya estaba armada: la mercadería vuelve al stock con la orden de ingreso $oi." : '');
+                    registrar_historial('pedido', (int)$p['id'], $p['estado'], $txt, 'WePoint · Cancelada');
+                    mail_enviar(MAIL_OPERADOR, 'Pedido #' . (int)$p['id'] . ': WePoint canceló la orden',
+                        '<p>' . e($txt) . '</p><p>Si el pedido no sigue, cancelalo en la web: vuelve el stock y le avisa al cliente.</p>'
+                        . mail_link('admin/pedido.php?id=' . (int)$p['id'], 'Ver en el panel'));
+                    $res['actualizados']++;
+                }
+                continue;
             }
 
             if ($estado_wp !== '' && $estado_wp !== $p['wepoint_estado']) {
