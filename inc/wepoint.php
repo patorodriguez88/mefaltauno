@@ -407,6 +407,7 @@ function wepoint_crear_orden(int $pedido_id): string {
     $p = q("SELECT p.*, c.nombre, c.apellido, c.email, pr.cp AS punto_cp, pr.provincia AS punto_provincia
             FROM pedidos p JOIN clientes c ON c.id=p.cliente_id LEFT JOIN puntos_retiro pr ON pr.id=p.punto_id WHERE p.id=?", [$pedido_id])->fetch();
     if (!$p) throw new Exception('Pedido no encontrado.');
+    if ($p['estado'] === 'cancelado' && !$p['wepoint_orden_id']) throw new Exception('El pedido está cancelado: no se manda al depósito.');
     $p['envio_cp'] = $p['envio_cp'] ?: $p['punto_cp'];
     $p['envio_provincia'] = $p['envio_provincia'] ?: $p['punto_provincia'];
     if ($p['wepoint_orden_id']) return $p['wepoint_orden_id'];

@@ -154,7 +154,8 @@ admin_header('Fila de ' . $nombre, 'faltantes');
         <tr><th>Cliente</th><th>Por</th><th>Hasta</th></tr>
         <?php foreach ($reservas as $r): ?>
             <tr>
-                <td><b><?= e(nombre_cliente($r)) ?></b><div class="muted small"><?= e($r['email']) ?></div></td>
+                <td><b><?= e(nombre_cliente($r)) ?></b><div class="muted small"><?= e($r['email']) ?></div>
+                    <?php if ($no = reserva_no_comprable($item_id, (int)$r['cliente_id'])): ?><div class="small" style="color:var(--red)"><b>No lo puede comprar:</b> <?= e($no) ?></div><?php endif; ?></td>
                 <td class="small"><?= $motivo($r) ?><?= $r['origen'] === 'manual' ? ' · a mano' . ($r['usuario'] ? ' por ' . e($r['usuario']) : '') : '' ?><?= $r['stock'] === 'encargue' ? ' · por encargue' : '' ?></td>
                 <td class="small"><?= fecha($r['vence_at']) ?></td>
             </tr>

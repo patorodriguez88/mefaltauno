@@ -79,13 +79,13 @@ const PAGO_DIAS = 3;
 const PAGO_AVISO_HORAS = 24;
 
 // SQL (tabla pedidos, sin alias): esperan el pago y se cancelan solos. Un pago aprobado que no confirmó el pedido
-// (otro monto) lo revisa el operador a mano: ese no se cancela.
-const SQL_PAGO_PENDIENTE = "(estado='pendiente' AND sin_vencimiento=0 AND ((pago_metodo='transferencia' AND comprobante IS NULL)
+// (otro monto) lo revisa el operador a mano: ese no se cancela. Tampoco uno que ya tiene orden en WePoint: lo están armando.
+const SQL_PAGO_PENDIENTE = "(estado='pendiente' AND sin_vencimiento=0 AND wepoint_orden_id IS NULL AND ((pago_metodo='transferencia' AND comprobante IS NULL)
     OR (pago_metodo='mercadopago' AND COALESCE(mp_estado,'') NOT LIKE 'approved%')))";
 
 /** Hasta cuándo puede pagar (timestamp), o null si el pedido no se cancela solo. */
 function pedido_pago_vence(array $p): ?int {
-    if ($p['estado'] !== 'pendiente' || $p['sin_vencimiento']) return null;
+    if ($p['estado'] !== 'pendiente' || $p['sin_vencimiento'] || $p['wepoint_orden_id']) return null;
     if ($p['pago_metodo'] === 'transferencia') {
         if ($p['comprobante']) return null;
     } elseif (!mp_activo() || preg_match('/^(approved|pending|in_process|authorized)/', (string)$p['mp_estado'])) {

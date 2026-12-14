@@ -200,6 +200,23 @@ function fila_prioridad(int $item_id, int $cliente_id, bool $si, string $usuario
 }
 
 /**
+ * Por qué un cliente con la reserva hecha igual no puede comprar el número, o null si puede. La reserva guarda una
+ * unidad, pero si el número está congelado, con el tope en 0 o el depósito se quedó sin stock, en la tienda le figura sin stock.
+ */
+function reserva_no_comprable(int $item_id, int $cliente_id): ?string {
+    $it = q("SELECT i.*, c.activa, c.proximamente FROM items i JOIN colecciones c ON c.id=i.coleccion_id WHERE i.id=?", [$item_id])->fetch();
+    if (!$it) return 'el número ya no existe.';
+    if (!$it['activo'] || !$it['activa']) return 'el número o su colección no están publicados.';
+    if ($it['proximamente']) return 'la colección está en Próximamente.';
+    if (comprable($it, $cliente_id) > 0) return null;
+    if ($it['congelado']) return 'el número está congelado. Descongelalo desde la colección: la unidad reservada no la puede comprar otro.';
+    if ($it['limite'] !== null && (int)$it['limite'] <= 0) return 'el número tiene el tope de venta en 0. Subilo desde la colección.';
+    if (disponible_total($it, $cliente_id) > 0) return 'ya llegó al máximo de ' . (int)$it['max_por_cliente'] . ' por cliente.';
+    if ((int)$it['stock'] <= 0 && (int)$it['brihet_stock'] <= 0) return 'no hay stock: WePoint informa 0 unidades para vender. Puede que la última esté en un pedido.';
+    return 'hay más reservas que unidades (depósito: ' . max(0, (int)$it['stock']) . '). Liberá alguna de las otras.';
+}
+
+/**
  * El operador le da una unidad a alguien de la fila (o a quien dejó vencer la suya), sin importar el orden.
  * $de: 'libre' (unidad del depósito sin reservar), 'encargue' (stock de Brihet) o el id de la reserva de otro cliente.
  */
@@ -230,6 +247,8 @@ function fila_asignar(int $item_id, int $cliente_id, string $de, string $usuario
         }
         $rid = reserva_crear($item_id, $cliente_id, $f['si_id'] ? (int)$f['si_id'] : null, 'manual', $usuario, $stock,
                              $f['abono_id'] ? (int)$f['abono_id'] : null, false, $r ? (int)$r['id'] : null);
+        // Que no le llegue el mail de algo que no va a poder comprar
+        if ($no = reserva_no_comprable($item_id, $cliente_id)) throw new Exception('No se asignó, porque no lo podría comprar: ' . $no);
         if ($r && $r['solicitud_item_id'] && ($sol = (int)q("SELECT solicitud_id FROM solicitud_items WHERE id=?", [$r['solicitud_item_id']])->fetchColumn())) {
             $nota = 'Tuvimos que reasignar la unidad de ' . item_nombre($item_id) . ' que te guardábamos. Seguís en la lista, en el mismo lugar, y te avisamos apenas tengamos otra.';
             solicitud_actualizar($sol, $nota);
