@@ -13,6 +13,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['accion'] ?? '') === 'wepoi
     redirect('admin/pedido.php?id=' . $id);
 }
 
+// Cancelado en la web pero WePoint lo despachó igual: se reabre en el estado que corresponde
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['accion'] ?? '') === 'reabrir') {
+    csrf_exigir();
+    try {
+        $est = (string)($_POST['estado_reabrir'] ?? '');
+        $wp = pedido_reabrir($id, $est, nombre_cliente($admin));
+        flash('ok', 'Pedido reabierto como “' . ESTADOS_PEDIDO[$est][0] . '” (en WePoint: ' . $wp . '). Al cliente no le llegó ningún mail.'
+            . (q("SELECT pago_metodo FROM pedidos WHERE id=?", [$id])->fetchColumn() === 'transferencia' ? ' Ya podés cargar el comprobante.' : ''));
+    } catch (Exception $e) {
+        flash('error', $e->getMessage());
+    }
+    redirect('admin/pedido.php?id=' . $id);
+}
+
 // Encargue a Brihet: el operador marca en qué quedó cada línea (falta pedir → pedido → recibido en depósito)
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['accion'] ?? '') === 'encargue') {
     csrf_exigir();
@@ -230,6 +244,19 @@ admin_header('Pedido #' . $id, 'pedidos');
                 <p class="small" style="margin:0"><span class="badge badge-verde">Orden enviada</span> <b>id <?= e($p['wepoint_orden_id']) ?></b> · ref MFU-<?= (int)$p['id'] ?><br>
                     Estado en WePoint: <b><?= e($p['wepoint_estado'] ?: 'Emitida') ?></b><br>
                     <span class="muted">Se actualiza solo con el cron (cada 5 min) o desde Admin → WePoint.</span></p>
+                <?php if ($p['estado'] === 'cancelado'): ?>
+                    <form method="post" class="small" style="margin-top:12px;border-top:1px solid var(--line, #ddd);padding-top:10px"
+                          data-confirmar="Se reabre el pedido #<?= (int)$p['id'] ?>: vuelve a contar como venta (tope, cupón y colección del cliente). Antes se consulta a WePoint, y si la orden está cancelada allá no se reabre. Al cliente no le llega mail.">
+                        <?= csrf_field() ?><input type="hidden" name="accion" value="reabrir">
+                        <b>¿WePoint lo despachó igual?</b><br><span class="muted">Si el depósito lo armó o lo entregó aunque acá esté cancelado, reabrilo para que queden iguales.</span>
+                        <label class="campo" style="margin-top:6px">Queda como
+                            <select name="estado_reabrir">
+                                <?php foreach (['entregado', 'enviado', 'en_camino', 'preparando', 'confirmado'] as $k): ?><option value="<?= $k ?>"><?= e(ESTADOS_PEDIDO[$k][0]) ?></option><?php endforeach; ?>
+                            </select>
+                        </label>
+                        <button class="btn btn-teal btn-chico" type="submit">Reabrir pedido</button>
+                    </form>
+                <?php endif; ?>
             <?php elseif (!wepoint_listo()): ?>
                 <p class="muted small" style="margin:0">WePoint todavía no está conectado. Cuando lo esté, la orden se envía sola al marcar “Pago confirmado”.</p>
             <?php elseif (!wepoint_ordenes_activas()): ?>

@@ -7,10 +7,12 @@ function pedido_cambiar_estado(int $id, string $nuevo, ?string $nota, bool $avis
     $db = db();
     $db->beginTransaction();
     $p = q("SELECT * FROM pedidos WHERE id=? FOR UPDATE", [$id])->fetch();
-    if (!$p) throw new Exception('Pedido no encontrado.');
+    if (!$p) { $db->rollBack(); throw new Exception('Pedido no encontrado.'); }
     $viejo = $p['estado'];
     if ($viejo === $nuevo && !$nota) { $db->rollBack(); return; }
-    if ($viejo === 'cancelado' && $nuevo !== 'cancelado') throw new Exception('Un pedido cancelado no se puede reabrir: el stock ya se devolvió.');
+    if ($viejo === 'cancelado' && $nuevo !== 'cancelado') { $db->rollBack(); throw new Exception($p['wepoint_orden_id']
+        ? 'Un pedido cancelado no cambia de estado desde acá: si WePoint lo despachó igual, usá "Reabrir pedido".'
+        : 'Un pedido cancelado no se puede reabrir: el stock ya se devolvió.'); }
 
     // Ya está en WePoint: primero se cancela allá. Si WePoint no puede (ya salió del depósito) o no responde, el
     // pedido no se cancela: si no, el depósito lo despacha igual y el stock de la web quedaría mal.
@@ -66,6 +68,45 @@ function pedido_cambiar_estado(int $id, string $nuevo, ?string $nota, bool $avis
         require_once dirname(__DIR__) . '/inc/notificaciones.php';
         notificar_cambio_estado('pedido', $id, $nuevo, $nota);
     }
+}
+
+// Reabre un pedido cancelado en la web cuya orden siguió viva en WePoint (se armó o se entregó igual). Deshace lo que
+// hizo la cancelación: tope de venta, uso del cupón y, si es entregado, la colección del cliente. El stock lo manda
+// WePoint: si ya se sincronizó después de la cancelación ya está bien, si no se descuenta acá. No avisa al cliente.
+function pedido_reabrir(int $id, string $estado, string $usuario): string {
+    if (!in_array($estado, ['confirmado', 'preparando', 'en_camino', 'enviado', 'entregado'], true)) throw new Exception('Estado inválido.');
+    $p = q("SELECT estado, wepoint_orden_id FROM pedidos WHERE id=?", [$id])->fetch();
+    if (!$p || $p['estado'] !== 'cancelado' || !$p['wepoint_orden_id']) throw new Exception('Solo se reabre un pedido cancelado que tiene orden en WePoint.');
+
+    // Primero WePoint: si la orden está cancelada allá, el pedido no salió y no hay nada que reabrir
+    $ov = wepoint_api('GET', 'v2/egresos/productos/' . rawurlencode($p['wepoint_orden_id']))['data'] ?? [];
+    $estado_wp = trim((string)($ov['estado'] ?? ''));
+    if ($estado_wp === '') throw new Exception('WePoint no devolvió el estado de la orden ' . $p['wepoint_orden_id'] . '.');
+    if (in_array(mb_strtolower($estado_wp), ['cancelada', 'anulada'], true)) throw new Exception('La orden está ' . mb_strtolower($estado_wp) . ' en WePoint: el pedido no se despachó, no se reabre.');
+
+    $db = db();
+    $db->beginTransaction();
+    try {
+        $p = q("SELECT * FROM pedidos WHERE id=? FOR UPDATE", [$id])->fetch();
+        if ($p['estado'] !== 'cancelado') throw new Exception('El pedido cambió mientras se consultaba WePoint. Volvé a abrirlo.');
+        $cancelado_at = q("SELECT MAX(created_at) FROM historial WHERE entidad='pedido' AND entidad_id=? AND estado='cancelado'", [$id])->fetchColumn();
+        foreach (q("SELECT item_id, SUM(cantidad) cantidad, SUM(fisico) fisico FROM pedido_items WHERE pedido_id=? AND item_id IS NOT NULL GROUP BY item_id", [$id])->fetchAll() as $l) {
+            $it = q("SELECT stock, stock_sync_at FROM items WHERE id=? FOR UPDATE", [$l['item_id']])->fetch();
+            if (!$it) continue;
+            $baja = (!$it['stock_sync_at'] || !$cancelado_at || $it['stock_sync_at'] < $cancelado_at) ? min((int)$l['fisico'], max(0, (int)$it['stock'])) : 0;
+            q("UPDATE items SET stock = stock - ?, limite = IF(limite IS NULL, NULL, GREATEST(limite - ?, 0)) WHERE id=?", [$baja, $l['cantidad'], $l['item_id']]);
+            registrar_movimiento((int)$l['item_id'], 'venta', -$baja, ['pedido_id' => $id, 'cliente_id' => (int)$p['cliente_id'], 'usuario' => $usuario, 'detalle' => 'Pedido reabierto: WePoint lo despachó']);
+            if ($estado === 'entregado') q("INSERT IGNORE INTO cliente_items (cliente_id, item_id, origen) VALUES (?,?,'compra')", [$p['cliente_id'], $l['item_id']]);
+        }
+        if ($p['cupon_codigo']) q("UPDATE cupones SET usos = usos + 1 WHERE codigo=?", [$p['cupon_codigo']]);
+        q("UPDATE pedidos SET estado=?, wepoint_estado=?, wepoint_error=NULL WHERE id=?", [$estado, $estado_wp, $id]);
+        registrar_historial('pedido', $id, $estado, 'Pedido reabierto: la orden siguió en WePoint (' . $estado_wp . ').', $usuario);
+        $db->commit();
+    } catch (Throwable $e) {
+        $db->rollBack();
+        throw $e;
+    }
+    return $estado_wp;
 }
 
 // ─── Pedidos sin pagar ──────────────────────────────────────────────────────
